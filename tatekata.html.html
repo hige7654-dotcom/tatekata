@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-02-01';
+const BUILD_VERSION = '2026-12-03-01';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -23827,6 +23827,9 @@ function _mtCommentConflicts(comments, lines) {
       && has('軒の出が無いため破風・鼻隠しは施工いたしません。')) msgs.push('破風・鼻隠しを施工するかどうかが矛盾しています（「ご指示願います」と「施工いたしません」）');
   if (zen && ls.some(l => /^釘代/.test(l.label || '') && (l.amount || 0) > 0)) msgs.push('「金物は全て御支給」なのに、明細に釘代があります');
   if (has('交通費は別途支給お願い致します。') && ls.some(l => /交通費/.test(l.label || '') && (l.amount || 0) > 0)) msgs.push('「交通費は別途支給」なのに、明細に交通費があります');
+  // 【2026-12-03-01】「手当」「日当」は社内向けの名前なので、請求先に出す明細の名前に使っていたら注意する（注意だけで、保存・CSVは止めない）
+  const _teate = ls.filter(l => /手当|日当/.test(l.label || '') && (l.amount || 0) !== 0).map(l => l.label);
+  if (_teate.length) msgs.push(`明細に『${_teate.join('、')}』があります。手当・日当は社内向けの名前なので、請求先には『交通費・宿泊費』などの名前で載せてください`);
   MT_COMMENT_RENAMED.forEach(([o, n]) => {
     if (has(o) && has(n)) msgs.push(`同じ内容のコメントが2つあります（古い文「${o.length > 24 ? o.slice(0, 24) + '…' : o}」を外してください）`);
   });
