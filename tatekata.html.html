@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-11-28-01';
+const BUILD_VERSION = '2026-12-02-01';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -9900,9 +9900,14 @@ function renderBukkenList() {
       : null;
     const _bgkey = _bIsOther ? `${first.torihiki}|||${first.bukken}|||${_bKeyDate}` : `${first.torihiki}|||${first.bukken}`;
     const _bsc = seikyuData[_bgkey];
-    const _bState = _stSeikyu(_bsc);
+    let _bState = _stSeikyu(_bsc);
     const _bUi = uriageIraiData[_bgkey];
-    const _bUiState = _stUriage(_bUi);
+    let _bUiState = _stUriage(_bUi);
+    // 出来高の物件：表示中の月（全期間なら金額のある月すべて）の出来高分が済なら「済」と表示（2026-11-30-01）
+    if (billingExtData && billingExtData.dekidakaFlag && billingExtData.dekidakaFlag[_bgkey]) {
+      if (_bState !== 'done' && _dekiDone(_bgkey, first.torihiki, first.bukken, currentMonth || '', 'seikyu')) _bState = 'done';
+      if (_bUiState !== 'done' && _dekiDone(_bgkey, first.torihiki, first.bukken, currentMonth || '', 'uriage')) _bUiState = 'done';
+    }
     const _btr = torihikiData.find(t => t.name === first.torihiki || (t.alias||[]).includes(first.torihiki));
     const _bsl = _btr ? calcShimete(sortedItems[0].date, _btr.shimete) : null;
     const _seikyuCfg = !_bState
@@ -9946,14 +9951,14 @@ function renderBukkenList() {
               ${_seikyuCfg.icon ? `<span style="color:${_seikyuCfg.check ? '#fff' : _seikyuCfg.col};font-size:9px;font-weight:900;">${_seikyuCfg.icon}</span>` : ''}
             </div>
             <span style="font-size:11px;font-weight:700;color:${_seikyuCfg.col};">${_seikyuCfg.label}</span>
-            ${_bState && _bsc.date ? `<span style="font-size:10px;color:var(--text-muted);">${_bsc.date.replace(/-/g,'/').slice(5)}</span>` : ''}
+            ${_bState && _bsc && _bsc.date ? `<span style="font-size:10px;color:var(--text-muted);">${_bsc.date.replace(/-/g,'/').slice(5)}</span>` : ''}
           </div>
           <div style="padding:5px 10px;border-radius:8px;border:1.5px solid ${_uiCfg.col};background:${_uiCfg.bg};display:flex;align-items:center;gap:6px;white-space:nowrap;pointer-events:none;opacity:0.92;">
             <div style="width:14px;height:14px;border-radius:3px;border:2px solid ${_uiCfg.col};background:${_uiCfg.check ? _uiCfg.col : 'transparent'};display:flex;align-items:center;justify-content:center;flex-shrink:0;">
               ${_uiCfg.icon ? `<span style="color:${_uiCfg.check ? '#fff' : _uiCfg.col};font-size:9px;font-weight:900;">${_uiCfg.icon}</span>` : ''}
             </div>
             <span style="font-size:11px;font-weight:700;color:${_uiCfg.col};">${_uiCfg.label}</span>
-            ${_bUiState && _bUi.date ? `<span style="font-size:10px;color:var(--text-muted);">${_bUi.date.replace(/-/g,'/').slice(5)}</span>` : ''}
+            ${_bUiState && _bUi && _bUi.date ? `<span style="font-size:10px;color:var(--text-muted);">${_bUi.date.replace(/-/g,'/').slice(5)}</span>` : ''}
           </div>
           <div onclick="(function(el){jumpToMonthBukken(parseInt(el.dataset.year),parseInt(el.dataset.month),el.dataset.torihiki,el.dataset.bukken);})(this);event.stopPropagation();"
             data-year="${parseInt(sortedItems[0].date.slice(0,4))}"
@@ -15678,6 +15683,11 @@ function _beToday() { return _baYmd(new Date()); }
 function _beAfterChange(reopenKey) {
   saveBillingExt();
   _billingAlertRefreshHook();
+  // 出来高の月ごとの状態を物件カードのバッジに反映（2026-11-30-01）
+  try {
+    renderBukkenListKeepState();
+    if (document.getElementById('page-uriage').classList.contains('active') && uriageTab === 'month') renderUriageMonth();
+  } catch (e) { console.warn('[出来高] 再描画エラー', e); }
   if (reopenKey && document.getElementById('statusModalOverlay')) openStatusModal(reopenKey);
 }
 function toggleNyukin(sKey, fromModal) {
@@ -17742,9 +17752,14 @@ function renderUriageMonth() {
               ? `${rep.torihiki}|||${rep.bukken}|||${koteisSorted[0].date}`
               : `${rep.torihiki}|||${rep.bukken}`;
             const _sc = seikyuData[_gkey];
-            const _scState = _stSeikyu(_sc);
+            let _scState = _stSeikyu(_sc);
             const _ui = uriageIraiData[_gkey];
-            const _uiState = _stUriage(_ui);
+            let _uiState = _stUriage(_ui);
+            // 出来高の物件：この月の出来高分が済なら「済」と表示（2026-11-30-01）
+            if (billingExtData && billingExtData.dekidakaFlag && billingExtData.dekidakaFlag[_gkey]) {
+              if (_scState !== 'done' && _dekiDone(_gkey, rep.torihiki, rep.bukken, prefix, 'seikyu')) _scState = 'done';
+              if (_uiState !== 'done' && _dekiDone(_gkey, rep.torihiki, rep.bukken, prefix, 'uriage')) _uiState = 'done';
+            }
             const _cardId = 'uriage-bukken-' + encodeURIComponent(`${rep.torihiki}|||${rep.bukken}`).replace(/%/g, '_');
             const bPctAmount = grandTotalAmount > 0 ? (bukkenAmount / grandTotalAmount * 100).toFixed(1) : '0.0';
             // 請求バッジ
@@ -23009,6 +23024,7 @@ function setMtHouseType(type) {
 }
 
 function renderMtUkeForm(body, m, tanka) {
+  window._mtNebikiManual = ''; // 【2026-12-02-01】％引きを外したときに戻す手入力値（前の見積りの値を持ち越さない）
   const d = m.items && m.items.length ? m.items : [];
   const getV = (key, def) => { const it = d.find(x=>x.key===key); return it ? it.value : def; };
 
@@ -23326,9 +23342,19 @@ function renderMtUkeForm(body, m, tanka) {
     <div style="background:var(--surface);border-radius:8px;padding:12px;margin-bottom:10px;">
       <div style="font-size:13px;font-weight:700;margin-bottom:10px;color:var(--accent);">■ 値引き・その他</div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+        <div style="grid-column:1/-1;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <!-- 【2026-12-02-01】％引き：チェックを入れたときだけ、実費（交通費・宿泊費・レッカー）を除いた金額に掛けて調整値引きを自動計算 -->
+          <input type="hidden" id="mt_pctOn" value="${getV('pctOn','') === '1' ? '1' : ''}">
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;white-space:nowrap;flex-shrink:0;width:auto;">
+            <input type="checkbox" id="mt_pctOnChk" ${getV('pctOn','') === '1' ? 'checked' : ''} onchange="mtTogglePct(this.checked)">％引き
+          </label>
+          <input type="number" id="mt_pctRate" value="${getV('pctRate','2')}" onchange="calcMtTotal()" min="0" max="99" step="0.1" style="width:70px;padding:5px;background:var(--bg-card);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:12px;box-sizing:border-box;">
+          <span style="font-size:12px;">％</span>
+          <span style="font-size:10px;color:var(--text-muted);">実費（交通費・宿泊費・レッカー）を除いた金額に掛け、値引き後を1,000円未満切り捨て</span>
+        </div>
         <div>
           <label style="font-size:11px;color:var(--text-muted);">調整値引き（円）</label>
-          <input type="number" id="mt_nebiki" value="${getV('nebiki','')}" onchange="calcMtTotal()" placeholder="値引き額（マイナス）" style="width:100%;margin-top:3px;padding:7px;background:var(--bg-card);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:12px;box-sizing:border-box;">
+          <input type="number" id="mt_nebiki" value="${getV('nebiki','')}" onchange="calcMtTotal()" placeholder="値引き額（マイナス）" ${getV('pctOn','') === '1' ? 'readonly' : ''} style="width:100%;margin-top:3px;padding:7px;background:var(--bg-card);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:12px;box-sizing:border-box;${getV('pctOn','') === '1' ? 'opacity:0.6;' : ''}">
         </div>
         <div>
           <label style="font-size:11px;color:var(--text-muted);">その他金額（円）</label>
@@ -24157,6 +24183,30 @@ function applyMitsumoriAmount(prefix, subtotal, mitsumoriId) {
   showToast(`📋 見積りの小計（¥${subtotal.toLocaleString()}）を契約金額に反映しました${statusMsg}`);
 }
 
+// 【2026-12-02-01】％引きの調整値引き額（マイナスの数）。base＝実費を除いた小計。
+// 値引き後（base ×（100−％）%）を1,000円未満切り捨てにし、その差額を値引きにする。
+function _mtPctNebiki(base, rateRaw) {
+  const rate = parseFloat(rateRaw);
+  if (!(base > 0) || !(rate > 0) || rate >= 100) return 0;
+  const after = Math.floor(base * (100 - rate) / 100 / 1000 + 1e-9) * 1000;
+  return -(base - after);
+}
+function mtTogglePct(on) {
+  const hid = document.getElementById('mt_pctOn');
+  const nebikiEl = document.getElementById('mt_nebiki');
+  if (hid) hid.value = on ? '1' : '';
+  if (nebikiEl) {
+    if (on) {
+      window._mtNebikiManual = nebikiEl.value; // 手入力していた値は外したときに戻す
+    } else {
+      nebikiEl.value = window._mtNebikiManual || '';
+      window._mtNebikiManual = '';
+    }
+    nebikiEl.readOnly = on;
+    nebikiEl.style.opacity = on ? '0.6' : '';
+  }
+  calcMtTotal();
+}
 function calcMtTotal() {
   const isUke = !!document.getElementById('mtUkeForm');
   const totalArea = document.getElementById('mt_totalArea');
@@ -24349,6 +24399,8 @@ function calcMtTotal() {
       }
     });
 
+    // 【2026-12-02-01】％引きの対象外にする実費（レッカー実費・交通費・宿泊費）の合計
+    let mtJitsuhiAmt = 0;
     // レッカー（複数台・メモ対応）
     const rekkaaListCalc = window._mtRekkaaList || [];
     const rekkaaMultipleCalc = rekkaaListCalc.length > 1;
@@ -24360,6 +24412,7 @@ function calcMtTotal() {
       if (it.type === 'jitsuhi' && price > 0) {
         lines.push({ label: label + (qty > 1 ? `（${qty}台）` : ''), amount: price, note: qty > 1 ? `@${unitPrice.toLocaleString('ja-JP')}円 × ${qty}台` : undefined });
         subtotal += price;
+        mtJitsuhiAmt += price;
       } else if (it.type === 'shikyuu') {
         lines.push({ label: label + (qty > 1 ? `（${qty}台）` : ''), amount: 0, note: it.memo ? `支給（${it.memo}）` : '支給' });
       }
@@ -24393,6 +24446,7 @@ function calcMtTotal() {
       if (ukeKosokuCost1 > 0) lines.push({ label: '高速料金（' + (ukeKosokuIc||'') + '）', amount: ukeKosokuCost1 * ukeKurumaDai, note: '往復×' + ukeKurumaDai + '台' });
       lines.push({ label: '交通費合計（' + ukeKurumaDai + '台・切り上げ）', amount: ukeKotsu });
       subtotal += ukeKotsu;
+      mtJitsuhiAmt += ukeKotsu;
     }
 
     // 宿泊費（現場が宿泊になる場合のみ）
@@ -24404,8 +24458,14 @@ function calcMtTotal() {
       const ukeShukuAmt = Math.round((ukeShukuHotelTanka + ukeShukuTeate) * ukeShukuNinzuu * ukeShukuHaku);
       lines.push({ label: `宿泊費（${ukeShukuNinzuu}人 × ${ukeShukuHaku}泊 × ¥${(ukeShukuHotelTanka+ukeShukuTeate).toLocaleString()}）`, amount: ukeShukuAmt });
       subtotal += ukeShukuAmt;
+      mtJitsuhiAmt += ukeShukuAmt;
     }
 
+    // 【2026-12-02-01】％引き：チェックが入っているときだけ、調整値引きの欄に計算した金額を入れる
+    if (document.getElementById('mt_pctOn')?.value === '1') {
+      const nebikiEl = document.getElementById('mt_nebiki');
+      if (nebikiEl) nebikiEl.value = _mtPctNebiki(subtotal - mtJitsuhiAmt, document.getElementById('mt_pctRate')?.value) || '';
+    }
     // 【修正】調整値引きは常に一番下に表示する
     const nebiki = parseFloat(document.getElementById('mt_nebiki')?.value) || 0;
     if (nebiki !== 0) {
@@ -24635,7 +24695,7 @@ function collectMtItems(type) {
   const extraManualIds = MT_MANUAL_EXTRA_ITEMS.map(it => 'extra_' + it.id);
   const bikoIds = Object.keys(MT_BIKO_DEFAULTS);
   const ids = type === 'uke'
-    ? ['koho','ukeTanka','tsubo','range','yane','kodo','balcony','shitaya','shitayaTanka','menZai','menZaiTanka','menZaiBiko','kugidai','hazai','hazai_tanka','gaimen','nebiki','sonota','sonotaDesc','uke_genbaAddress','uke_kyori','uke_nenpi','uke_icStart','uke_icEnd','uke_kosokuTanka','uke_kurumaDai','uke_shukuNinzuu','uke_shukuHaku','uke_shukuHotelTanka','uke_shukuTeate',
+    ? ['koho','ukeTanka','tsubo','range','yane','kodo','balcony','shitaya','shitayaTanka','menZai','menZaiTanka','menZaiBiko','kugidai','hazai','hazai_tanka','gaimen','nebiki','sonota','sonotaDesc','uke_genbaAddress','uke_kyori','uke_nenpi','uke_icStart','uke_icEnd','uke_kosokuTanka','uke_kurumaDai','uke_shukuNinzuu','uke_shukuHaku','uke_shukuHotelTanka','uke_shukuTeate','pctOn','pctRate',
        'houseType','extra_kanamono','extra_kanamono_tanka','extra_nokidashi','extra_skipfloor',...extraSimpleIds,'extra_dannetsu_qty','extra_dannetsu_tanka','extra_hashigo_qty','extra_hashigo_tanka','extra_teokoshi_qty','extra_teokoshi_tanka','extra_youjou','extra_youjou_tanka',...extraManualIds,...bikoIds]
     : ['jinkoTanka','ninkou','ouenDays','genbaAddress','kyori','nenpi','icStart','icEnd','kosokuTanka','kurumaDai','kotsu','douguDays','douguson','shukuNinzuu','shukuHaku','shukuHotelTanka','shukuTeate'];
   return ids.map(key => {
