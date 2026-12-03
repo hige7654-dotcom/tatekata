@@ -23035,6 +23035,15 @@ function renderMtUkeForm(body, m, tanka) {
     <div style="background:var(--surface);border-radius:8px;padding:12px;margin-bottom:10px;">
       <div style="font-size:13px;font-weight:700;margin-bottom:10px;color:var(--accent);">■ 基本建て方費</div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
+        <div style="grid-column:1/-1;display:flex;align-items:center;gap:8px;">
+          <!-- 【2026-12-04-01】面積の単位（坪／㎡）。㎡は面積・単価とも㎡で計算し、建方費・ポーチ／ベランダ・釘代の金額は切り捨て（アイフルの注文書に合わせる） -->
+          <label style="font-size:11px;color:var(--text-muted);white-space:nowrap;">面積の単位</label>
+          <select id="mt_areaUnit" onchange="mtOnAreaUnitChange()" style="width:auto;padding:5px 8px;background:var(--bg-card);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:12px;">
+            <option value="" ${getV('areaUnit','') !== 'm2' ? 'selected' : ''}>坪</option>
+            <option value="m2" ${getV('areaUnit','') === 'm2' ? 'selected' : ''}>㎡</option>
+          </select>
+          <span id="mt_areaUnitNote" style="font-size:10px;color:var(--text-muted);">${getV('areaUnit','') === 'm2' ? '㎡単価は手入力（施工範囲・勾配による単価の調整なし）。金額は1円未満切り捨て' : ''}</span>
+        </div>
         <div>
           <label style="font-size:11px;color:var(--text-muted);">工法・階数</label>
           <select id="mt_koho" onchange="calcMtTotal()" style="width:100%;margin-top:3px;padding:7px;background:var(--bg-card);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:12px;">
@@ -23045,15 +23054,6 @@ function renderMtUkeForm(body, m, tanka) {
             <option value="kanagusa1" ${getV('koho','zairu2')==='kanagusa1'?'selected':''}>金物工法 平屋</option>
             <option value="kanagusa3" ${getV('koho','zairu2')==='kanagusa3'?'selected':''}>金物工法 3階建て</option>
           </select>
-        </div>
-        <div style="grid-column:1/-1;display:flex;align-items:center;gap:8px;">
-          <!-- 【2026-12-04-01】面積の単位（坪／㎡）。㎡は面積・単価とも㎡で計算し、建方費・ポーチ／ベランダ・釘代の金額は切り捨て（アイフルの注文書に合わせる） -->
-          <label style="font-size:11px;color:var(--text-muted);white-space:nowrap;">面積の単位</label>
-          <select id="mt_areaUnit" onchange="mtOnAreaUnitChange()" style="padding:5px 8px;background:var(--bg-card);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:12px;">
-            <option value="" ${getV('areaUnit','') !== 'm2' ? 'selected' : ''}>坪</option>
-            <option value="m2" ${getV('areaUnit','') === 'm2' ? 'selected' : ''}>㎡</option>
-          </select>
-          <span id="mt_areaUnitNote" style="font-size:10px;color:var(--text-muted);">${getV('areaUnit','') === 'm2' ? '㎡単価は手入力（施工範囲・勾配による単価の調整なし）。金額は1円未満切り捨て' : ''}</span>
         </div>
         <div>
           <label id="mt_ukeTankaLabel" style="font-size:11px;color:var(--text-muted);">${getV('areaUnit','') === 'm2' ? '㎡単価（円/㎡）' : '坪単価（円/坪）'}</label>
@@ -23070,7 +23070,7 @@ function renderMtUkeForm(body, m, tanka) {
         <div>
           <label style="font-size:11px;color:var(--text-muted);">施工範囲</label>
           <input id="mt_range" value="${getV('range','')}" onchange="calcMtTotal()" placeholder="例：土台〜野地板" style="width:100%;margin-top:3px;padding:7px;background:var(--bg-card);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:12px;box-sizing:border-box;">
-          <div style="font-size:10px;color:var(--text-muted);margin-top:2px;">見積書の基本建方費の備考に反映されます（価格には影響しません。坪単価は左の欄に直接入力してください）</div>
+          <div style="font-size:10px;color:var(--text-muted);margin-top:2px;">見積書の基本建方費の備考に反映されます（価格には影響しません。単価は上の「坪単価／㎡単価」の欄に直接入力してください）</div>
         </div>
       </div>
 
