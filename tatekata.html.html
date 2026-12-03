@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-03-01';
+const BUILD_VERSION = '2026-12-04-01';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -23046,12 +23046,21 @@ function renderMtUkeForm(body, m, tanka) {
             <option value="kanagusa3" ${getV('koho','zairu2')==='kanagusa3'?'selected':''}>金物工法 3階建て</option>
           </select>
         </div>
+        <div style="grid-column:1/-1;display:flex;align-items:center;gap:8px;">
+          <!-- 【2026-12-04-01】面積の単位（坪／㎡）。㎡は面積・単価とも㎡で計算し、建方費・ポーチ／ベランダ・釘代の金額は切り捨て（アイフルの注文書に合わせる） -->
+          <label style="font-size:11px;color:var(--text-muted);white-space:nowrap;">面積の単位</label>
+          <select id="mt_areaUnit" onchange="mtOnAreaUnitChange()" style="padding:5px 8px;background:var(--bg-card);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:12px;">
+            <option value="" ${getV('areaUnit','') !== 'm2' ? 'selected' : ''}>坪</option>
+            <option value="m2" ${getV('areaUnit','') === 'm2' ? 'selected' : ''}>㎡</option>
+          </select>
+          <span id="mt_areaUnitNote" style="font-size:10px;color:var(--text-muted);">${getV('areaUnit','') === 'm2' ? '㎡単価は手入力（施工範囲・勾配による単価の調整なし）。金額は1円未満切り捨て' : ''}</span>
+        </div>
         <div>
-          <label style="font-size:11px;color:var(--text-muted);">坪単価（円/坪）</label>
+          <label id="mt_ukeTankaLabel" style="font-size:11px;color:var(--text-muted);">${getV('areaUnit','') === 'm2' ? '㎡単価（円/㎡）' : '坪単価（円/坪）'}</label>
           <input type="number" id="mt_ukeTanka" value="${getV('ukeTanka', tanka.ukeTanka||6500)}" onchange="calcMtTotal()" style="width:100%;margin-top:3px;padding:7px;background:var(--bg-card);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:12px;box-sizing:border-box;">
         </div>
         <div>
-          <label style="font-size:11px;color:var(--text-muted);">施工面積（坪）</label>
+          <label id="mt_tsuboLabel" style="font-size:11px;color:var(--text-muted);">${getV('areaUnit','') === 'm2' ? '施工面積（㎡）' : '施工面積（坪）'}</label>
           <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:3px;margin-bottom:3px;">
             <span class="tsubo-pdf-btn" onclick="openPdfModal('mt_tsubo')" style="margin-left:0;">📄 図面から読み取る</span>
             <span class="tsubo-pdf-btn" onclick="openTsuboCalcModal()" style="margin-left:0;">🧮 坪数を計算する</span>
@@ -23106,7 +23115,7 @@ function renderMtUkeForm(body, m, tanka) {
       <div style="font-size:13px;font-weight:700;margin-bottom:10px;color:var(--accent);">■ 追加工事・オプション</div>
       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;">
         <div>
-          <label style="font-size:11px;color:var(--text-muted);">バルコニー（坪）</label>
+          <label id="mt_balconyLabel" style="font-size:11px;color:var(--text-muted);">${getV('areaUnit','') === 'm2' ? 'ポーチ・ベランダ（㎡）' : 'バルコニー（坪）'}</label>
           <input type="number" id="mt_balcony" value="${getV('balcony','')}" onchange="calcMtTotal()" placeholder="0.00" step="0.01" style="width:100%;margin-top:3px;padding:7px;background:var(--bg-card);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:12px;box-sizing:border-box;">
           <div style="font-size:10px;color:var(--text-muted);margin-top:2px;">1/2単価計上</div>
           ${_mtBikoInput('biko_balcony', getV('biko_balcony', MT_BIKO_DEFAULTS['biko_balcony']))}
@@ -23733,7 +23742,21 @@ function onMtTorihikiChange() {
   const tanka = getMtTanka(t);
   const ukeEl = document.getElementById('mt_ukeTanka');
   const jinkoEl = document.getElementById('mt_jinkoTanka');
-  if (ukeEl) ukeEl.value = tanka.ukeTanka || 6500;
+  // 【2026-12-04-01】前回その取引先で㎡にしていれば㎡にする（単価も㎡の単価）
+  const unitEl = document.getElementById('mt_areaUnit');
+  const saved = mitsumoriTanka[t] || {};
+  if (unitEl) {
+    const wantM2 = saved.areaUnit === 'm2';
+    if ((unitEl.value === 'm2') !== wantM2) {
+      unitEl.value = wantM2 ? 'm2' : '';
+      const setT = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
+      setT('mt_ukeTankaLabel', wantM2 ? '㎡単価（円/㎡）' : '坪単価（円/坪）');
+      setT('mt_tsuboLabel', wantM2 ? '施工面積（㎡）' : '施工面積（坪）');
+      setT('mt_balconyLabel', wantM2 ? 'ポーチ・ベランダ（㎡）' : 'バルコニー（坪）');
+      setT('mt_areaUnitNote', wantM2 ? '㎡単価は手入力（施工範囲・勾配による単価の調整なし）。金額は1円未満切り捨て' : '');
+    }
+  }
+  if (ukeEl) ukeEl.value = (unitEl && unitEl.value === 'm2' && saved.ukeTankaM2) ? saved.ukeTankaM2 : (tanka.ukeTanka || 6500);
   if (jinkoEl) jinkoEl.value = tanka.jinkoTanka || 28000;
   calcMtTotal();
 }
@@ -23930,7 +23953,7 @@ function refreshMtCommentList() {
 
 // --- その他（内容・単位・単価から自動計算、複数可） ---
 window._mtFreeItems = [];
-const MT_FREE_ITEM_UNITS = ['式', 'm', '坪', '㎡', '日', '人', '個', '部屋', '基'];
+const MT_FREE_ITEM_UNITS = ['式', 'm', '坪', '㎡', '日', '人', '個', '部屋', '基', '面']; // 【2026-12-04-01】「面」を追加
 
 function _mtFreeItemAmount(it) {
   if (it.unit === '式') return Math.round(parseFloat(it.tanka) || 0);
@@ -24210,6 +24233,23 @@ function mtTogglePct(on) {
   }
   calcMtTotal();
 }
+// 【2026-12-04-01】面積の単位（坪／㎡）
+function _mtAreaIsM2() { return document.getElementById('mt_areaUnit')?.value === 'm2'; }
+// 数量×単価の1円未満切り捨て（小数の誤差で1円少なくならないよう、数量を1万倍して整数で掛ける）
+function _mtFloorAmt(qty, tanka) {
+  const q = Math.round((parseFloat(qty) || 0) * 10000);
+  return Math.floor(q * (parseFloat(tanka) || 0) / 10000 + 1e-7);
+}
+function mtOnAreaUnitChange() {
+  const m2 = _mtAreaIsM2();
+  const set = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
+  set('mt_ukeTankaLabel', m2 ? '㎡単価（円/㎡）' : '坪単価（円/坪）');
+  set('mt_tsuboLabel', m2 ? '施工面積（㎡）' : '施工面積（坪）');
+  set('mt_balconyLabel', m2 ? 'ポーチ・ベランダ（㎡）' : 'バルコニー（坪）');
+  set('mt_areaUnitNote', m2 ? '㎡単価は手入力（施工範囲・勾配による単価の調整なし）。金額は1円未満切り捨て' : '');
+  showToast(m2 ? '面積・単価・釘代の単価を㎡で入れ直してください' : '面積・単価・釘代の単価を坪で入れ直してください');
+  calcMtTotal();
+}
 function calcMtTotal() {
   const isUke = !!document.getElementById('mtUkeForm');
   const totalArea = document.getElementById('mt_totalArea');
@@ -24221,6 +24261,17 @@ function calcMtTotal() {
   if (isUke) {
     const tsubo = parseFloat(document.getElementById('mt_tsubo')?.value) || 0;
     let baseTanka = parseFloat(document.getElementById('mt_ukeTanka')?.value) || 6500;
+    // 【2026-12-04-01】㎡のとき：単価は手入力のまま（調整なし）、金額は切り捨て
+    const isM2 = _mtAreaIsM2();
+    if (isM2) {
+      const baseAmountM2 = _mtFloorAmt(tsubo, baseTanka);
+      if (tsubo > 0) {
+        lines.push({ label: `基本建て方費（${tsubo.toFixed(2)}㎡ × ¥${baseTanka.toLocaleString()}）`, amount: baseAmountM2 });
+        subtotal += baseAmountM2;
+      }
+      const dispElM2 = document.getElementById('mt_tanka_display');
+      if (dispElM2) dispElM2.textContent = `単価: ¥${baseTanka.toLocaleString()}/㎡`;
+    }
 
     // 施工範囲による調整
     const range = document.getElementById('mt_range')?.value || 'full';
@@ -24237,16 +24288,22 @@ function calcMtTotal() {
     baseTanka += kodoAdj;
 
     const baseAmount = Math.round(tsubo * baseTanka);
-    if (tsubo > 0) {
+    if (!isM2 && tsubo > 0) {
       lines.push({ label: `基本建て方費（${tsubo.toFixed(2)}坪 × ¥${baseTanka.toLocaleString()}）`, amount: baseAmount });
       subtotal += baseAmount;
     }
     const dispEl = document.getElementById('mt_tanka_display');
-    if (dispEl) dispEl.textContent = `実効単価: ¥${baseTanka.toLocaleString()}/坪`;
+    if (dispEl && !isM2) dispEl.textContent = `実効単価: ¥${baseTanka.toLocaleString()}/坪`;
 
     // バルコニー
     const balcony = parseFloat(document.getElementById('mt_balcony')?.value) || 0;
-    if (balcony > 0) {
+    if (isM2 && balcony > 0) {
+      // 【2026-12-04-01】㎡のとき：ポーチ・ベランダ（建方の㎡単価の1/2）。切り捨て
+      const halfM2 = Math.round((parseFloat(document.getElementById('mt_ukeTanka')?.value) || 6500) / 2);
+      const bAmtM2 = _mtFloorAmt(balcony, halfM2);
+      lines.push({ label: `ポーチ・ベランダ（${balcony.toFixed(2)}㎡ × ¥${halfM2.toLocaleString()} 1/2単価）`, amount: bAmtM2 });
+      subtotal += bAmtM2;
+    } else if (balcony > 0) {
       const halfTanka = Math.round(baseTanka / 2);
       const bAmt = Math.round(balcony * halfTanka);
       lines.push({ label: `バルコニー（${balcony.toFixed(2)}坪 × ¥${halfTanka.toLocaleString()} 1/2単価）`, amount: bAmt });
@@ -24275,7 +24332,14 @@ function calcMtTotal() {
     // 釘代（施工面積＋バルコニーの坪数に対して計算）
     const kugidai = parseInt(document.getElementById('mt_kugidai')?.value) || 0;
     const kugiTsubo = tsubo + balcony;
-    if (kugidai > 0 && kugiTsubo > 0) {
+    if (isM2) {
+      // 【2026-12-04-01】㎡のとき：建方の㎡だけ（ポーチ・ベランダは足さない）× 釘単価。切り捨て
+      if (kugidai > 0 && tsubo > 0) {
+        const kAmtM2 = _mtFloorAmt(tsubo, kugidai);
+        lines.push({ label: `釘代（${tsubo.toFixed(2)}㎡ × ¥${kugidai}）`, amount: kAmtM2 });
+        subtotal += kAmtM2;
+      }
+    } else if (kugidai > 0 && kugiTsubo > 0) {
       const kAmt = Math.round(kugiTsubo * kugidai);
       lines.push({ label: `釘代（${kugiTsubo.toFixed(2)}坪[施工${tsubo.toFixed(2)}+バルコニー${balcony.toFixed(2)}] × ¥${kugidai}）`, amount: kAmt });
       subtotal += kAmt;
@@ -24605,7 +24669,9 @@ function calcMtGenka() {
   // 釘原価：見積書の「釘代（円/坪）」とは別に、実際の仕入単価（円/坪）を手入力して計上する。
   // 坪数の基準は見積り側の釘代計算（施工面積＋バルコニー）と揃える。
   const kugidaiGenkaTanka = isUke ? (parseFloat(document.getElementById('mt_genka_kugidai')?.value) || 0) : 0;
-  const kugiTsuboGenka = isUke ? ((parseFloat(document.getElementById('mt_tsubo')?.value) || 0) + (parseFloat(document.getElementById('mt_balcony')?.value) || 0)) : 0;
+  // 【2026-12-04-01】㎡のときは建方の㎡だけ（見積りの釘代と同じ）
+  const _kugiM2G = isUke && _mtAreaIsM2();
+  const kugiTsuboGenka = isUke ? ((parseFloat(document.getElementById('mt_tsubo')?.value) || 0) + (_kugiM2G ? 0 : (parseFloat(document.getElementById('mt_balcony')?.value) || 0))) : 0;
   const kugiGenka = Math.round(kugidaiGenkaTanka * kugiTsuboGenka);
 
   const genkaTotal = jinkoGenka + kotsuGenkaTotal + rekkaaGenka + shukuGenka + kugiGenka + sonota;
@@ -24622,7 +24688,7 @@ function calcMtGenka() {
       <tr><td style="padding:3px 6px;color:var(--text-muted);">交通費原価（往復${(kyori*2).toFixed(1)}km ÷ ${nenpi}km/L × ¥170 ＋高速実費 × ${kurumaDai}台）</td><td style="text-align:right;padding:3px 6px;">¥${kotsuGenkaTotal.toLocaleString()}</td></tr>
       <tr><td style="padding:3px 6px;color:var(--text-muted);">レッカー原価（見積り金額と同額）</td><td style="text-align:right;padding:3px 6px;">¥${rekkaaGenka.toLocaleString()}</td></tr>
       <tr><td style="padding:3px 6px;color:var(--text-muted);">宿泊費原価（見積り金額と同額）</td><td style="text-align:right;padding:3px 6px;">¥${shukuGenka.toLocaleString()}</td></tr>
-      ${isUke ? `<tr><td style="padding:3px 6px;color:var(--text-muted);">釘原価（${kugiTsuboGenka.toFixed(2)}坪 × ¥${kugidaiGenkaTanka.toLocaleString()}）</td><td style="text-align:right;padding:3px 6px;">¥${kugiGenka.toLocaleString()}</td></tr>` : ''}
+      ${isUke ? `<tr><td style="padding:3px 6px;color:var(--text-muted);">釘原価（${kugiTsuboGenka.toFixed(2)}${_kugiM2G ? '㎡' : '坪'} × ¥${kugidaiGenkaTanka.toLocaleString()}）</td><td style="text-align:right;padding:3px 6px;">¥${kugiGenka.toLocaleString()}</td></tr>` : ''}
       <tr><td style="padding:3px 6px;color:var(--text-muted);">その他原価（手入力）</td><td style="text-align:right;padding:3px 6px;">¥${sonota.toLocaleString()}</td></tr>
       <tr style="border-top:1px solid var(--border);"><td style="padding:4px 6px;font-weight:700;">原価合計</td><td style="text-align:right;padding:4px 6px;font-weight:700;">¥${genkaTotal.toLocaleString()}</td></tr>
       <tr><td style="padding:4px 6px;color:var(--text-muted);">見積り小計（税抜）</td><td style="text-align:right;padding:4px 6px;">¥${subtotal.toLocaleString()}</td></tr>
@@ -24643,7 +24709,14 @@ function saveMitsumoriForm(id, type) {
   if (!mitsumoriTanka[torihiki]) mitsumoriTanka[torihiki] = {};
   const ukeEl = document.getElementById('mt_ukeTanka');
   const jinkoEl = document.getElementById('mt_jinkoTanka');
-  if (ukeEl) mitsumoriTanka[torihiki].ukeTanka = parseFloat(ukeEl.value) || 6500;
+  // 【2026-12-04-01】請けの見積りは面積の単位も覚える。㎡の単価は坪単価とは別に保存
+  if (ukeEl && type === 'uke' && _mtAreaIsM2()) {
+    mitsumoriTanka[torihiki].ukeTankaM2 = parseFloat(ukeEl.value) || 0;
+    mitsumoriTanka[torihiki].areaUnit = 'm2';
+  } else if (ukeEl) {
+    mitsumoriTanka[torihiki].ukeTanka = parseFloat(ukeEl.value) || 6500;
+    if (type === 'uke') mitsumoriTanka[torihiki].areaUnit = '';
+  }
   if (jinkoEl) mitsumoriTanka[torihiki].jinkoTanka = parseFloat(jinkoEl.value) || 28000;
   saveMitsumoriTanka();
 
@@ -24698,7 +24771,7 @@ function collectMtItems(type) {
   const extraManualIds = MT_MANUAL_EXTRA_ITEMS.map(it => 'extra_' + it.id);
   const bikoIds = Object.keys(MT_BIKO_DEFAULTS);
   const ids = type === 'uke'
-    ? ['koho','ukeTanka','tsubo','range','yane','kodo','balcony','shitaya','shitayaTanka','menZai','menZaiTanka','menZaiBiko','kugidai','hazai','hazai_tanka','gaimen','nebiki','sonota','sonotaDesc','uke_genbaAddress','uke_kyori','uke_nenpi','uke_icStart','uke_icEnd','uke_kosokuTanka','uke_kurumaDai','uke_shukuNinzuu','uke_shukuHaku','uke_shukuHotelTanka','uke_shukuTeate','pctOn','pctRate',
+    ? ['koho','ukeTanka','tsubo','range','yane','kodo','balcony','shitaya','shitayaTanka','menZai','menZaiTanka','menZaiBiko','kugidai','hazai','hazai_tanka','gaimen','nebiki','sonota','sonotaDesc','uke_genbaAddress','uke_kyori','uke_nenpi','uke_icStart','uke_icEnd','uke_kosokuTanka','uke_kurumaDai','uke_shukuNinzuu','uke_shukuHaku','uke_shukuHotelTanka','uke_shukuTeate','pctOn','pctRate','areaUnit',
        'houseType','extra_kanamono','extra_kanamono_tanka','extra_nokidashi','extra_skipfloor',...extraSimpleIds,'extra_dannetsu_qty','extra_dannetsu_tanka','extra_hashigo_qty','extra_hashigo_tanka','extra_teokoshi_qty','extra_teokoshi_tanka','extra_youjou','extra_youjou_tanka',...extraManualIds,...bikoIds]
     : ['jinkoTanka','ninkou','ouenDays','genbaAddress','kyori','nenpi','icStart','icEnd','kosokuTanka','kurumaDai','kotsu','douguDays','douguson','shukuNinzuu','shukuHaku','shukuHotelTanka','shukuTeate'];
   return ids.map(key => {
@@ -25338,9 +25411,19 @@ function buildMtPdfLines(m) {
     const rangeLabelMap = {full:'土台〜野地板', noMune:'土台〜母屋', noTaru:'土台〜垂木', noDoTai:'上棟のみ'};
     const rangeLabel = rangeLabelMap[range] !== undefined ? rangeLabelMap[range] : range;
 
+    // 【2026-12-04-01】㎡の見積り：単価は入力値のまま（調整なし）、金額は切り捨て
+    const isM2 = getV('areaUnit','') === 'm2';
+    const tankaM2 = parseFloat(getV('ukeTanka','6500')) || 6500;
+    if (isM2) {
+      if (tsubo > 0) lines.push([`基本建て方費（${kohoLabel}）`, parseFloat(tsubo.toFixed(2)), '㎡', tankaM2, _mtFloorAmt(tsubo, tankaM2), rangeLabel]);
+    } else
     if (tsubo > 0) lines.push([`基本建て方費（${kohoLabel}）`, parseFloat(tsubo.toFixed(2)), '坪', baseTanka, Math.round(tsubo*baseTanka), rangeLabel]);
 
     const balcony = parseFloat(getV('balcony','0')) || 0;
+    if (isM2) {
+      const halfM2 = Math.round(tankaM2 / 2);
+      if (balcony > 0) lines.push(['ポーチ・ベランダ', parseFloat(balcony.toFixed(2)), '㎡', halfM2, _mtFloorAmt(balcony, halfM2), getV('biko_balcony', MT_BIKO_DEFAULTS['biko_balcony'])]);
+    } else
     if (balcony > 0) lines.push(['バルコニー', parseFloat(balcony.toFixed(2)), '坪', Math.round(baseTanka/2), Math.round(balcony*Math.round(baseTanka/2)), getV('biko_balcony', MT_BIKO_DEFAULTS['biko_balcony'])]);
 
     const shitaya = parseFloat(getV('shitaya','0')) || 0;
@@ -25353,7 +25436,10 @@ function buildMtPdfLines(m) {
 
     const kugidai = parseInt(getV('kugidai','0')) || 0;
     const kugiTsubo = tsubo + balcony;
-    if (kugidai > 0 && kugiTsubo > 0) {
+    if (isM2) {
+      // 【2026-12-04-01】㎡：建方の㎡だけ × 釘単価、切り捨て
+      if (kugidai > 0 && tsubo > 0) lines.push([`釘代`, parseFloat(tsubo.toFixed(2)), '㎡', kugidai, _mtFloorAmt(tsubo, kugidai), getV('biko_kugidai', MT_BIKO_DEFAULTS['biko_kugidai'])]);
+    } else if (kugidai > 0 && kugiTsubo > 0) {
       lines.push([`釘代`, parseFloat(kugiTsubo.toFixed(2)), '坪', kugidai, Math.round(kugiTsubo*kugidai), getV('biko_kugidai', MT_BIKO_DEFAULTS['biko_kugidai'])]);
     }
 
@@ -26130,12 +26216,13 @@ function applyTsuboCalc() {
   const totalM2 = checkedRows.reduce((s, r) => s + _tsuboCalcRowArea(r), 0);
   const totalTsubo = totalM2 / 3.3124;
   const input = document.getElementById('mt_tsubo');
+  const _m2 = _mtAreaIsM2(); // 【2026-12-04-01】㎡の見積りなら㎡のまま入れる
   if (input) {
-    input.value = totalTsubo.toFixed(2);
+    input.value = _m2 ? totalM2.toFixed(2) : totalTsubo.toFixed(2);
     calcMtTotal();
   }
   _closeTsuboCalcPopup();
-  showToast(`✅ 坪数 ${totalTsubo.toFixed(2)}坪 を反映しました`);
+  showToast(_m2 ? `✅ 面積 ${totalM2.toFixed(2)}㎡ を反映しました` : `✅ 坪数 ${totalTsubo.toFixed(2)}坪 を反映しました`);
 }
 
 function openPdfModal(targetId) {
@@ -26218,7 +26305,7 @@ async function executePdfRead() {
         html += `<div style="display:flex;justify-content:space-between;align-items:center;padding:4px 0;${isRec?'color:var(--accent);font-weight:700;':''}">
           <span>${item.label}</span>
           <span>${item.m2 ? item.m2.toFixed(2)+'㎡ /' : ''} ${item.tsubo ? item.tsubo.toFixed(2)+'坪' : ''}
-            ${isRec ? `<button onclick="applyTsubo(${item.tsubo.toFixed(2)})" style="margin-left:8px;font-size:11px;padding:2px 10px;background:var(--accent);color:#fff;border-color:var(--accent);border-radius:5px;cursor:pointer;">この値を使う</button>` : `<button onclick="applyTsubo(${item.tsubo ? item.tsubo.toFixed(2) : 0})" style="margin-left:8px;font-size:11px;padding:2px 8px;border-radius:5px;cursor:pointer;">使う</button>`}
+            ${isRec ? `<button onclick="applyTsubo(${_pdfAreaVal(item)})" style="margin-left:8px;font-size:11px;padding:2px 10px;background:var(--accent);color:#fff;border-color:var(--accent);border-radius:5px;cursor:pointer;">この値を使う</button>` : `<button onclick="applyTsubo(${_pdfAreaVal(item)})" style="margin-left:8px;font-size:11px;padding:2px 8px;border-radius:5px;cursor:pointer;">使う</button>`}
           </span></div>`;
       });
       if (parsed.note) html += `<div style="font-size:11px;color:var(--text-muted);margin-top:6px;">※ ${parsed.note}</div>`;
@@ -26236,6 +26323,14 @@ async function executePdfRead() {
   }
 }
 
+// 【2026-12-04-01】㎡の見積りの施工面積に入れるときは㎡の値を使う（㎡が読み取れなければ坪×3.3124）
+function _pdfAreaVal(item) {
+  if (_pdfTargetId === 'mt_tsubo' && _mtAreaIsM2()) {
+    if (item.m2) return item.m2.toFixed(2);
+    return item.tsubo ? (item.tsubo * 3.3124).toFixed(2) : 0;
+  }
+  return item.tsubo ? item.tsubo.toFixed(2) : 0;
+}
 function applyTsubo(val) {
   document.getElementById(_pdfTargetId).value = val;
   closePdfModal();
