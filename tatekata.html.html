@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-04-01';
+const BUILD_VERSION = '2026-12-07-01';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -9215,6 +9215,24 @@ function addBukken() {
   // sumMode取引先（TWW・テクノONEなど）は1日1件を独立レコードとして扱う
   const _mUkeMode = _torihikiIsSumMode(torihiki) && !!document.getElementById('m_uke_mode')?.checked;
   const isSumMode = _torihikiIsSumMode(torihiki) && !_mUkeMode && !_ukeModeKeys().has(`${torihiki}|${bukken}`);
+  // 【2026-12-07-01】「通常の工事として扱う」物件に日を足したときは、同じ物件の既存のグループに入れる。
+  //   別のグループになると、物件一覧では1件でも月間売上・CSVの合計・棟数で二重に数えられる（例：山口友規 270,850×4）。
+  //   同じ取引先・物件名・ukeMode で、登録する日の前後31日以内に記録がある工事だけが対象（別の時期の同名工事は別のまま）。
+  //   契約金額などは編集画面の保存（_applyUkeModeToSiblings）と同じく、既存の記録の値にそろえる。
+  let _joinRef = null;
+  if (_torihikiIsSumMode(torihiki) && (_mUkeMode || _ukeModeKeys().has(`${torihiki}|${bukken}`))) {
+    const _dayMs = d => new Date(d + 'T00:00:00').getTime();
+    let _best = Infinity;
+    bukkenData.forEach(x => {
+      if (x.torihiki !== torihiki || x.bukken !== bukken || x.ukeMode !== true) return;
+      if (!!x.yoyaku !== !!_masterIsYoyaku) return;
+      allEntries.forEach(e => {
+        const diff = Math.abs(_dayMs(x.date) - _dayMs(e.date)) / 86400000;
+        if (diff <= 31 && diff < _best) { _best = diff; _joinRef = x; }
+      });
+    });
+  }
+  const _joinGid = _joinRef ? (_joinRef.groupId || _joinRef.id) : null;
   allEntries.forEach((entry, i) => {
     const recId = baseId + i;
     bukkenData.push({
@@ -9235,9 +9253,16 @@ function addBukken() {
       // sumMode：各日を独立させるためgroupIdをidと同じにする
       groupId: isSumMode ? recId : baseId,
       ...(_mUkeMode ? { ukeMode: true } : {}),
-      ...(( _masterIsYoyaku) ? { yoyaku: true } : {})
+      ...(( _masterIsYoyaku) ? { yoyaku: true } : {}),
+      // 【2026-12-07-01】既存の同じ工事のグループに入れる
+      ...(_joinRef ? { groupId: _joinGid, ukeMode: true, mitumori: _joinRef.mitumori, mitumori_month: _joinRef.mitumori_month, mitumori_extra: _joinRef.mitumori_extra, extra_date: _joinRef.extra_date } : {})
     });
   });
+  let _joinNote = '';
+  if (_joinRef) {
+    _invalidateUkeModeCache();
+    _joinNote = `（登録済みの同じ工事にまとめました。契約金額は ¥${(parseInt(_joinRef.mitumori) || 0).toLocaleString()}）`;
+  }
 
   _masterIsYoyaku = false;
   const yoyakuBanner = document.getElementById('yoyaku_banner');
@@ -9270,7 +9295,7 @@ function addBukken() {
 
   renderCalendar();
   renderMasterList();
-  const msg = allEntries.length > 1 ? `✅ ${allEntries.length}件の工程・日程を登録しました！` : '✅ 物件を登録しました！';
+  const msg = (allEntries.length > 1 ? `✅ ${allEntries.length}件の工程・日程を登録しました！` : '✅ 物件を登録しました！') + _joinNote; // 【2026-12-07-01】
   showToast(msg);
 
   // カレンダーの日付から来た場合は、その日のモーダルに戻る
