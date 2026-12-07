@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-07-01';
+const BUILD_VERSION = '2026-12-07-02';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -11848,8 +11848,11 @@ function _rekkaaGetBukkenGroups() {
     const gid = String(b.groupId || b.id);
     const cur = map.get(gid);
     if (!cur || (b.date || '') > (cur.date || '')) {
-      map.set(gid, { groupId: gid, torihiki: b.torihiki || '', bukken: b.bukken || '', kaisha: b.kaisha || 'TWW', date: b.date || '', rekkaaId: b.rekkaaId || '' });
+      map.set(gid, { groupId: gid, torihiki: b.torihiki || '', bukken: b.bukken || '', kaisha: b.kaisha || 'TWW', date: b.date || '', rekkaaId: b.rekkaaId || '', from: cur ? cur.from : (b.date || '') });
     }
+    // 【2026-12-07-02】物件の最初の日（期間表示用）
+    const g = map.get(gid);
+    if (b.date && (!g.from || b.date < g.from)) g.from = b.date;
   });
   return [...map.values()].sort((a,z) => (z.date||'').localeCompare(a.date||''));
 }
@@ -11914,6 +11917,12 @@ function openRekkaaOrderModal(orderId, prefillGroupId) {
       prefill.genba = grp.torihiki + ' ' + grp.bukken;
       prefill.rekkaaId = grp.rekkaaId || '';
       prefill.workDate = grp.date || '';
+      // 【2026-12-07-02】「この日だけ編集」から開いたときは、その日を作業日にする（従来は物件の最後の日）
+      const _eIdxEl = document.getElementById('e_idx');
+      if (_eIdxEl && _eIdxEl.dataset.singleDay === '1') {
+        const _eb = bukkenData[parseInt(_eIdxEl.value)];
+        if (_eb && String(_eb.groupId || _eb.id) === grp.groupId && _eb.date) prefill.workDate = _eb.date;
+      }
     }
   }
 
@@ -11970,7 +11979,7 @@ function openRekkaaOrderModal(orderId, prefillGroupId) {
         <label style="font-size:11px;color:var(--text-muted);">物件と紐づけ（任意・登録済みの物件から選ぶと現場名・会社が自動入力されます）</label>
         <select id="rko_bukkenGroupId" onchange="_rkoBukkenChanged()" style="width:100%;margin-top:3px;padding:8px;background:var(--bg-card);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:13px;box-sizing:border-box;">
           <option value="">― 紐づけない（現場名を直接入力） ―</option>
-          ${groups.map(g => `<option value="${g.groupId}" ${g.groupId===String(prefill.bukkenGroupId)?'selected':''}>${_dispDate(g.date)}　${g.torihiki}　${g.bukken}</option>`).join('')}
+          ${groups.map(g => `<option value="${g.groupId}" ${g.groupId===String(prefill.bukkenGroupId)?'selected':''}>${g.from && g.from !== g.date ? _dispDate(g.from) + '～' + _dispDate(g.date) : _dispDate(g.date)}　${g.torihiki}　${g.bukken}</option>`).join('')}
         </select>
       </div>
 
