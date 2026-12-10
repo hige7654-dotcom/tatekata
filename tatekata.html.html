@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-07-02';
+const BUILD_VERSION = '2026-12-11-01';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -6932,16 +6932,21 @@ function renderCalendar() {
       if (!weekSlotMap[weekIdx].includes(key)) weekSlotMap[weekIdx].push(key);
     });
   }
+  // 【2026-12-11-01 高速化】並べ替えのたびに bukkenData 全件を find で探していたため、
+  // 物件が増えるとカレンダーの描き直しだけで約3秒かかっていた（他の人の変更の取り込み時も発生）。
+  // 先に「キー → 最初に見つかる物件」の対応表を1回だけ作り、そこから引く。
+  // （find と同じく bukkenData の先頭から見て最初の1件を採用するので、並び順は従来と同じ）
+  // 画面表示の並べ替えだけの変更で、保存・同期・Firestoreの読み書きには関係しない。
+  const _slotKeyToBukken = new Map();
+  for (const x of bukkenData) {
+    const uniqId = x.groupId || x.id;
+    const k = x.torihiki+'|||'+x.bukken+'|||'+x.kotei+'|||'+uniqId;
+    if (!_slotKeyToBukken.has(k)) _slotKeyToBukken.set(k, x);
+  }
   Object.keys(weekSlotMap).forEach(wi => {
     weekSlotMap[wi].sort((a, b) => {
-      const bA = bukkenData.find(x => {
-        const uniqId = x.groupId || x.id;
-        return x.torihiki+'|||'+x.bukken+'|||'+x.kotei+'|||'+uniqId === a;
-      }) || {};
-      const bB = bukkenData.find(x => {
-        const uniqId = x.groupId || x.id;
-        return x.torihiki+'|||'+x.bukken+'|||'+x.kotei+'|||'+uniqId === b;
-      }) || {};
+      const bA = _slotKeyToBukken.get(a) || {};
+      const bB = _slotKeyToBukken.get(b) || {};
       const [catA, torA] = bukkenSortKey(bA);
       const [catB, torB] = bukkenSortKey(bB);
       if (catA !== catB) return catA - catB;
@@ -15287,6 +15292,16 @@ function renderPrefSection(tabKey, entries, ymList) {
     return true;
   });
 
+  // 【2026-12-11-01 高速化】getTotalSalesForMonth を _bdIndex なしで呼ぶと、1回ごとに getBD()（物件全件）を
+  // 作り直して探すため、年間・半期の都道府県別だけで3〜6秒かかっていた。
+  // 年間・月間の売上画面と同じく「取引先|物件名」→ レコード配列 の索引を1回だけ作って渡す（集計結果は同じ）。
+  const _bdIndex = new Map();
+  getBD().forEach(x => {
+    const k = x.torihiki + '|' + x.bukken;
+    if (!_bdIndex.has(k)) _bdIndex.set(k, []);
+    _bdIndex.get(k).push(x);
+  });
+
   // 都道府県ごとに集計（ymListがあれば月別正しい売上を合算、なければTotalSalesAllMonths）
   const prefMap = new Map();
   filtered.forEach(b => {
@@ -15294,7 +15309,7 @@ function renderPrefSection(tabKey, entries, ymList) {
     if (!prefMap.has(pref)) prefMap.set(pref, { amount: 0, ken: 0, tsubo: 0 });
     const p = prefMap.get(pref);
     if (ymList && ymList.length > 0) {
-      p.amount += ymList.reduce((s, ym) => s + getTotalSalesForMonth(b.torihiki, b.bukken, ym), 0);
+      p.amount += ymList.reduce((s, ym) => s + getTotalSalesForMonth(b.torihiki, b.bukken, ym, _bdIndex), 0);
     } else {
       p.amount += getTotalSalesAllMonths(b);
     }
