@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-11-01';
+const BUILD_VERSION = '2026-12-11-02';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -3571,6 +3571,91 @@ let _db = null;  // Firebase初期化後にセット
 // 読み込み時は透過的に結合して1つの値として扱う。他のコードは一切変更不要。
 const _FB_CHUNK_SIZE = 200000; // 1チャンクあたりの安全な文字数（全角のみでも上限内に収まる余裕を持たせている）
 
+// ===== 問題の記録係（2026-12-11-02 追加） =====
+// 問題が起きたときだけ、Firestore の tatekata_issue_log に1件記録する。ふだんの正常な操作では何も書かない。
+// 記録に失敗しても何もしない（画面の操作には影響させない）。
+//  ・保存の競合・失敗など（conflict / save_failed / mt_*）：1回の起動につき20件まで
+//  ・画面が途中で止まるエラー（js_error / js_rejection）と、裏で出ている警告（warn / error）：
+//    同じ内容は1回の起動につき1件だけ、合わせて20件まで
+let _issueLogCount = 0;
+let _issueLogCountMisc = 0;
+const _issueLogSeen = new Set();
+const _ISSUE_MISC_TYPES = new Set(['js_error', 'js_rejection', 'warn', 'error']);
+function _logIssue(type, detail) {
+  try {
+    if (!_db) return;
+    const det = String(detail == null ? '' : detail).slice(0, 500);
+    if (_ISSUE_MISC_TYPES.has(type)) {
+      const k = type + '|' + det.slice(0, 160);
+      if (_issueLogSeen.has(k) || _issueLogCountMisc >= 20) return;
+      _issueLogSeen.add(k);
+      _issueLogCountMisc++;
+    } else {
+      if (_issueLogCount >= 20) return;
+      _issueLogCount++;
+    }
+    const u = (firebase.auth && firebase.auth().currentUser) ? firebase.auth().currentUser : null;
+    const page = document.querySelector('.page.active');
+    _db.collection('tatekata_issue_log').add({
+      type: String(type || ''),
+      detail: det,
+      user: (u && u.email) || '',
+      page: (page && page.id) || '',
+      version: (typeof BUILD_VERSION !== 'undefined') ? BUILD_VERSION : '',
+      clientAt: new Date().toISOString(),
+      at: firebase.firestore.FieldValue.serverTimestamp(),
+    }).catch(() => {});
+  } catch (_) {}
+}
+// 記録しない警告（ふだんの起動で毎回出る、問題のないもの）
+const _ISSUE_IGNORE = [
+  'You are overriding the original host',                  // Firestore SDK：設定の上書きの案内
+  'enableMultiTabIndexedDbPersistence() will be deprecated', // Firestore SDK：将来の仕様変更の案内
+  'ResizeObserver loop',                                   // ブラウザの描画の案内（無害）
+  '[安全装置]',                                            // 競合は conflict として別に記録している
+  '[Firebase] 保存失敗',                                   // save_failed として別に記録している
+  '[見積り個別保存]',                                      // mt_save_failed として別に記録している
+  '[見積り個別削除]',                                      // mt_delete_failed として別に記録している
+  '[見積り] 個別ドキュメント読み込み失敗',                 // mt_load_fallback として別に記録している
+];
+function _issueText(args) {
+  return Array.from(args).map(a => {
+    try {
+      if (a instanceof Error) return (a.message || String(a)) + (a.stack ? ' | ' + String(a.stack).split('\n').slice(1, 3).join(' ') : '');
+      if (a && typeof a === 'object') return (a.code ? a.code + ' ' : '') + (a.message || JSON.stringify(a).slice(0, 200));
+      return String(a);
+    } catch (_) { return '?'; }
+  }).join(' ').replace(/\[\d{4}-\d\d-\d\dT[\d:.]+Z\]\s*/g, ''); // 先頭の時刻は毎回違うので外す（同じ内容をまとめるため）
+}
+function _issueIgnored(text) { return _ISSUE_IGNORE.some(w => text.includes(w)); }
+// 画面が途中で止まるエラー
+window.addEventListener('error', (ev) => {
+  try {
+    const msg = (ev && ev.message) || '';
+    if (!msg || msg === 'Script error.' || _issueIgnored(msg)) return;
+    const where = (ev.filename ? String(ev.filename).split('/').pop() : '') + ':' + (ev.lineno || '') + ':' + (ev.colno || '');
+    const stack = (ev.error && ev.error.stack) ? ' | ' + String(ev.error.stack).split('\n').slice(1, 3).join(' ') : '';
+    _logIssue('js_error', msg + ' @' + where + stack);
+  } catch (_) {}
+});
+window.addEventListener('unhandledrejection', (ev) => {
+  try {
+    const text = _issueText([ev && ev.reason]);
+    if (!_issueIgnored(text)) _logIssue('js_rejection', text);
+  } catch (_) {}
+});
+// 裏で出ている警告・エラー（console.warn / console.error）
+['warn', 'error'].forEach(level => {
+  const orig = console[level];
+  console[level] = function(...args) {
+    try { orig.apply(console, args); } catch (_) {}
+    try {
+      const text = _issueText(args);
+      if (!_issueIgnored(text)) _logIssue(level, text);
+    } catch (_) {}
+  };
+});
+
 async function _fbGetValueStr(key) {
   const snap = await _db.collection('tatekata').doc(key).get();
   if (!snap.exists) return null;
@@ -3671,6 +3756,7 @@ async function _fbSave(key, value) {
           }
         }
         console.warn(`[安全装置] ${key} はサーバー側が更新されているため保存を中止し、最新データを取り込みます`);
+        _logIssue('conflict', key);
         cloudStorage._lastServerStr[key] = currentServerStr;
         cloudStorage._cache[key] = currentServerStr;
         try { await _applyCloudUpdate(key, JSON.parse(currentServerStr)); } catch(e) {}
@@ -3682,6 +3768,7 @@ async function _fbSave(key, value) {
     cloudStorage._lastServerStr[key] = newStr;
   } catch(e) {
     console.warn('[Firebase] 保存失敗:', key, e);
+    _logIssue('save_failed', key + ' : ' + (e && (e.message || e)));
     try { localStorage.setItem(key, newStr); } catch(_) {}
     showToast(`⚠️ 「${key}」の保存に失敗しました（${e.message || e}）。データが消える可能性があるため、この操作をやり直してください`, true);
   }
@@ -3817,7 +3904,8 @@ async function _mtSaveOne(rec) {
     });
   } catch (e) {
     console.warn('[見積り個別保存] 失敗:', rec.id, e);
-    showToast('⚠️ 見積りの個別保存に失敗しました（従来方式では保存済みです。通信状態をご確認ください）', true);
+    _logIssue('mt_save_failed', rec.id + ' ' + (rec.torihiki || '') + ' ' + (rec.bukken || '') + ' : ' + (e && (e.message || e)));
+    showToast('⚠️ 見積りの保存に失敗しました。通信状態を確認して、もう一度保存してください', true);
   }
 }
 
@@ -3838,6 +3926,7 @@ async function _mtDeleteOne(id) {
     });
   } catch (e) {
     console.warn('[見積り個別削除] 失敗:', id, e);
+    _logIssue('mt_delete_failed', id + ' : ' + (e && (e.message || e)));
   }
 }
 
@@ -5153,7 +5242,12 @@ async function _startApp() {
   // 見積りデータ（1件1ドキュメント方式と旧方式(配列)を統合して読み込む。データ消失防止）
   try {
     const _mtDocs = await _mtLoadAll();
-    let _mtMerged = _mergeRecordArrays(_safeParseFb('tatekata_mitsumori', []), _mtDocs);
+    // 【2026-12-11-02】旧方式（配列）への保存を止めたので、旧方式は合わせない。
+    // （止めた配列を合わせ続けると、削除履歴は30日で間引かれるため、その後に削除済みの見積りが復活する）
+    // 念のため、個別ドキュメントが1件も読めなかったときだけ従来どおり旧方式も合わせる。
+    let _mtMerged = (_mtDocs && _mtDocs.length > 0)
+      ? _mtDocs
+      : _mergeRecordArrays(_safeParseFb('tatekata_mitsumori', []), _mtDocs);
     try {
       const _mtDelSnap = await _db.collection('tatekata').doc(MT_DELETED_DOC).get();
       if (_mtDelSnap.exists) {
@@ -5164,7 +5258,10 @@ async function _startApp() {
     mitsumoriData = _mtMerged;
   } catch (e) {
     console.warn('[見積り] 個別ドキュメント読み込み失敗。旧方式で読み込みます', e);
+    _logIssue('mt_load_fallback', e && (e.message || e));
     mitsumoriData = _safeParseFb('tatekata_mitsumori', []);
+    // 【2026-12-11-02】旧方式は2026-12-11で保存を止めた控えなので、それ以降の見積りが無い・古い可能性がある
+    setTimeout(() => { try { showToast('⚠️ 見積りを正しく読み込めませんでした。見積りは編集せず、画面を再読み込みしてください', true); } catch (_) {} }, 1500);
   }
   mitsumoriTanka = _safeParseFb('tatekata_mitsumori_tanka', {});
 
@@ -5618,7 +5715,13 @@ function switchKaisha(k) {
   if (typeof renderMitsumoriList === 'function' && document.getElementById('mtFilterCount')) renderMitsumoriList();
 }
 let mitsumoriData = _safeParse('tatekata_mitsumori', []);
-function saveMitsumori() { cloudStorage.setItem('tatekata_mitsumori', JSON.stringify(mitsumoriData)); }
+// 【2026-12-11-02】見積りは1件1ドキュメント方式（_mtSaveOne / _mtDeleteOne）だけで保存する。
+// 旧方式（配列全体 tatekata_mitsumori）への保存は止めた。理由：
+//  ・旧方式はポーリング対象外のため、他の人が見積りを保存した後に自分が保存すると必ず競合し、
+//    「⚠️ 他の人がデータを更新したため…やり直してください」が出て、見積り一覧が旧方式の古い内容に置き換わっていた。
+//  ・保存のたびに全件（約1.6MB）を読み直して書き直していた。
+// 旧方式のデータ（Firestore上の tatekata_mitsumori）は消さずに、この時点の控えとして残す。
+function saveMitsumori() { /* 旧方式への保存は停止（2026-12-11-02） */ }
 let mitsumoriTanka = _safeParse('tatekata_mitsumori_tanka', {});
 function saveMitsumoriTanka() { cloudStorage.setItem('tatekata_mitsumori_tanka', JSON.stringify(mitsumoriTanka)); }
 // 請求書 振込先情報: { bankName, branchName, accountType, accountNumber, accountHolder, registNo }
@@ -21679,7 +21782,7 @@ function doRestore() {
 
   try {
     // データをlocalStorageへ書き込み
-    if (_restoreData.mitsumoriData) { mitsumoriData = _restoreData.mitsumoriData; saveMitsumori(); }
+    if (_restoreData.mitsumoriData) { mitsumoriData = _restoreData.mitsumoriData; saveMitsumori(); mitsumoriData.forEach(m => _mtSaveOne(m)); } // 【2026-12-11-02】個別ドキュメントへ書き戻す（旧方式は停止）
     if (_restoreData.mitsumoriTanka) { mitsumoriTanka = _restoreData.mitsumoriTanka; saveMitsumoriTanka(); }
     if (_restoreData.bukkenData) {
       bukkenData = _restoreData.bukkenData;
