@@ -16050,7 +16050,13 @@ function _baRakuParts(card, linkedIds) {
 // ・読み取り：請求アラート・見積り一覧を最初に開いたとき1回、CSVの画面を開いたとき1回、出力・印を外すとき1回（起動時の読み込みは増やさない）
 // ・締め（dl）が切り替え日より前の売上（2027年2月の締めまで＝テクノONEが弥生に入れる分）は出さない。練習用は出せる（印を付けない・仮番号）
 const YY_CONF = {
-  ARK: { from: '2027-03-01', label: 'ARK' }, // 締め（dl）がこの日以降の売上から自社の弥生
+  ARK: { from: '2027-03-01', label: 'ARK', before: 'テクノONEが弥生に入れる分', selfCode: '00000000102321',
+    note: '2027/03/01以降の締めの売上から（それより前はテクノONE）' }, // 締め（dl）がこの日以降の売上から自社の弥生
+  // 【2026-12-12-07】TWW（本社経理の弥生27向け）。今は経理へは送っていない（経理は見積書PDFで手入力）。
+  //   経理へCSVを送り始めるときは、その締めの日付を from に入れる（それより前の売上はCSVに出なくなる＝手入力分との二重を防ぐ）
+  //   selfCode：自社あての取引先（TWWの取引先「テクノウッドワークス株式会社」＝社内の工事）は出さない
+  TWW: { from: '2026-08-01', label: 'TWW', before: '本社経理が手入力する分', selfCode: '99999000000001',
+    note: '今は本社経理へは送っていません（経理は見積書PDFで手入力）。試すときは「🧪 練習用に出す」で' },
 };
 const YY_FIRST_NO = 90000001, YY_PRAC_FIRST_NO = 99000001;
 const YY_SHOHIN = '555ta', YY_TANTO = '555';
@@ -16097,6 +16103,7 @@ function _yyCollect(k) {
   const out = [];
   jobs.forEach(j => {
     if (j.kaisha !== k) return;
+    if (j.tr && String(j.tr.yayoiCode || '').trim() === YY_CONF[k].selfCode) return; // 【2026-12-12-07】自社あて（社内の工事）は出さない
     const cd = j.tr ? _baCloseDay(j.tr) : null;
     const dlOf = (done, defer) => {
       if (cd === null || !done) return '';
@@ -16161,7 +16168,8 @@ function _yyCheck(it, prac, linkedIds) {
     if (it.mtObj && it.mtObj.status !== 'won') warns.push('受注になっていない見積りです（出すと「受注」にします）');
   }
   if (!it.dl) errs.push('取引先の締め日が未設定です');
-  else if (!prac && it.dl < YY_CONF[it.kaisha].from) errs.push(`${_baMd(it.dl)}締め＝切り替え前（テクノONEが弥生に入れる分）なので出しません`);
+  else if (!prac && it.dl < YY_CONF[it.kaisha].from) errs.push(`${_baMd(it.dl)}締め＝切り替え前（${YY_CONF[it.kaisha].before}）なので出しません`);
+  if (tr && String(tr.yayoiCode || '').trim() === YY_CONF[it.kaisha].selfCode) errs.push('自社あての売上（社内の工事）なので弥生には出しません'); // 【2026-12-12-07】
   let p = null;
   if (tr) { try { p = _baRakuParts({ tr, items: [it] }, linkedIds)[0]; } catch (e) { errs.push('明細を作れませんでした'); } }
   if (p) {
@@ -16405,7 +16413,7 @@ function _yyRender() {
     }).join('');
     const hidden = (M.keys || M.mtId != null) ? 0 : _yyCollect(M.k).filter(it => !st.out[it.key] && !M.prac && it.dl && it.dl < YY_CONF[M.k].from).length;
     body = `<div style="font-size:11px;color:var(--text-muted);margin-bottom:6px;line-height:1.6;">${M.title ? `<b style="color:var(--text);">${esc(M.title)}</b><br>` : ''}1件＝弥生の売上伝票1枚（伝票日付＝完工日・税抜・最後に物件名の行）。出力すると「出力済」になり、この一覧に出なくなります。<br>
-      ${M.mtId != null ? 'この見積りの明細で伝票を1枚作ります（追加工事の見積りは、その見積りの［CSV］で別の伝票になります）。<br>' : ''}${(M.keys || M.mtId != null) ? '' : `まだ弥生に出していない売上です（締めの早い順）。出すものにチェックを入れてください。${hidden ? `<br>切り替え前（${YY_CONF[M.k].from.replace(/-/g, '/')}より前の締め＝テクノONEの分）の${hidden}件は出しません。` : ''}`}</div>
+      ${M.mtId != null ? 'この見積りの明細で伝票を1枚作ります（追加工事の見積りは、その見積りの［CSV］で別の伝票になります）。<br>' : ''}${(M.keys || M.mtId != null) ? '' : `まだ弥生に出していない売上です（締めの早い順）。出すものにチェックを入れてください。${hidden ? `<br>切り替え前（${YY_CONF[M.k].from.replace(/-/g, '/')}より前の締め＝${YY_CONF[M.k].before}）の${hidden}件は出しません。` : ''}`}</div>
       ${M.prac ? '<div style="font-size:12px;font-weight:700;color:#fff;background:#6d4c41;border-radius:6px;padding:4px 8px;margin-bottom:6px;">🧪 練習用：出力済の印を付けません・伝票番号は 99000001〜の練習用の番号（このPCで続き番号）・得意先コードは14桁・切り替え前の売上も出せます。本番の弥生には取り込まないでください</div>' : ''}
       <div style="max-height:46vh;overflow-y:auto;">${rows || '<div style="font-size:12px;color:var(--text-muted);padding:6px 0;">出す売上はありません</div>'}</div>
       <div id="yySum" style="font-size:12px;margin-top:8px;text-align:right;"></div>
@@ -16587,7 +16595,7 @@ function _yyAlertBlock() {
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
       <span style="font-size:14px;font-weight:900;color:var(--accent2);">📤 弥生用CSV（${YY_CONF[k].label}）</span>
       <button class="btn btn-primary btn-sm" onclick="openYayoiCsv({kaisha:'${k}'})">まだ出していない売上の一覧</button>
-      <span style="font-size:11px;color:var(--text-muted);">${YY_CONF[k].from.replace(/-/g, '/')}以降の締めの売上から（それより前はテクノONE）。カードの［📤 弥生CSV］・見積り一覧の［📤 弥生］からも出せます</span>
+      <span style="font-size:11px;color:var(--text-muted);">${YY_CONF[k].note}。カードの［📤 弥生CSV］・見積り一覧の［📤 弥生］からも出せます</span>
     </div>
   </div>`).join('');
 }
@@ -16671,7 +16679,7 @@ function renderBillingAlert() {
     return;
   }
   _updateBillingAlertBadge();
-  _yyEnsureLoaded('ARK', renderBillingAlert); // 【2026-12-12-03】弥生用CSVの出力済の印（最初の1回だけ読む）
+  Object.keys(YY_CONF).forEach(k => _yyEnsureLoaded(k, renderBillingAlert)); // 【2026-12-12-03】弥生用CSVの出力済の印（最初の1回だけ読む）【07】TWWも
   // 【2026-12-12-06】見積りの［CSV］で出したものを行の印に出すための準備（出力済に見積りの分があるときだけ）
   window._yyJobCache = null; window._yyLinkedCache = null;
   try {
@@ -22327,7 +22335,7 @@ function _mtFilteredList() {
 }
 
 function renderMitsumoriList() {
-  _yyEnsureLoaded('ARK', renderMitsumoriList); // 【2026-12-12-03】［📤 弥生］の出力済の印（最初の1回だけ読む）
+  Object.keys(YY_CONF).forEach(k => _yyEnsureLoaded(k, renderMitsumoriList)); // 【2026-12-12-03】［📤 弥生］の出力済の印（最初の1回だけ読む）【07】TWWも
   // --- プルダウン選択肢の更新 ---
   const selT = document.getElementById('mtFilter_torihiki');
   if (selT) {
@@ -22841,7 +22849,7 @@ function openMitsumoriCopy(id) {
   m.bukkenLink = '';
   m.date = new Date().toISOString().slice(0, 10);
   m.kojiStart = ''; m.kojiEnd = '';
-  m.seikyuNo = ''; m.seikyuDate = ''; m.shiharaiKigen = ''; m.seikyuMemo = '';
+  m.seikyuNo = ''; m.seikyuDate = ''; m.shiharaiKigen = ''; m.seikyuMemo = ''; delete m.seikyuZenkin;
   m.genkaNinzuu = ''; m.genkaSonota = '';
   const renamed = new Map(MT_COMMENT_RENAMED);
   const cm = [];
@@ -23022,6 +23030,10 @@ function renderMitsumoriModal(m) {
           <input type="date" id="mt_shiharaiKigen" value="${m.shiharaiKigen||''}" style="width:100%;margin-top:3px;padding:7px 8px;background:var(--surface);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:12px;box-sizing:border-box;">
         </div>
       </div>
+      <label style="display:flex;align-items:center;gap:6px;margin-top:8px;font-size:12px;cursor:pointer;">
+        <input type="checkbox" id="mt_seikyuZenkin" ${_mtSeikyuZenkin(m) ? 'checked' : ''} style="width:16px;height:16px;">
+        前金の請求書にする（請求書のタイトルを「御請求書（前金）」にする）<span style="font-size:10px;color:var(--text-muted);">取引先が前金なら最初からチェック</span>
+      </label>
     </div>
     <div style="margin-bottom:10px;">
       <label style="font-size:11px;color:var(--text-muted);">備考・注意事項（見積書・注文書・注文請書に記載）</label>
@@ -24931,6 +24943,7 @@ function saveMitsumoriForm(id, type) {
     shiharaiKigen: document.getElementById('mt_shiharaiKigen')?.value || '',
     memo: document.getElementById('mt_memo')?.value.trim() || '',
     seikyuMemo: document.getElementById('mt_seikyuMemo')?.value.trim() || '',
+    seikyuZenkin: document.getElementById('mt_seikyuZenkin') ? document.getElementById('mt_seikyuZenkin').checked : undefined, // 【2026-12-12-07】
     genkaNinzuu: document.getElementById('mt_genka_ninzuu')?.value.trim() || '',
     genkaSonota: document.getElementById('mt_genka_sonota')?.value.trim() || '',
     genkaKugidai: document.getElementById('mt_genka_kugidai')?.value.trim() || '',
@@ -25249,7 +25262,7 @@ function _mtPdfFileTitle(m, docType) {
     .replace(/株式会社|有限会社|合同会社|合資会社|合名会社|一般社団法人|一般財団法人|[（(]\s*[株有]\s*[)）]|㈱|㈲/g, '')
     .replace(/[\s　]+/g, ' ').trim();
   const bukken = String(m.bukken || '').trim();
-  const label = MT_PDF_FILE_LABEL[docType] || '御見積書';
+  const label = (docType === 'seikyusho' && _mtSeikyuZenkin(m)) ? '請求書（前金）' : (MT_PDF_FILE_LABEL[docType] || '御見積書'); // 【2026-12-12-07】
   return [torihiki, bukken, label].filter(Boolean).join(' ')
     .replace(/[\\/:*?"<>|]/g, '_'); // ファイル名に使えない文字を置き換え
 }
@@ -25763,8 +25776,19 @@ function buildUkeoshoPdfHtml(m) {
 
 
 // --- 御請求書（TWW/ARK → 取引先） ---
+// 【2026-12-12-07】前金の請求書か：見積りで選んだ値。選んでいなければ取引先の前金の設定に従う
+function _mtSeikyuZenkin(m) {
+  if (m && typeof m.seikyuZenkin === 'boolean') return m.seikyuZenkin;
+  const tr = m && m.torihiki ? _baTorihikiRec(m.torihiki) : null;
+  return !!(tr && tr.zenkin);
+}
 function buildSeikyushoPdfHtml(m) {
-  const { lines, subtotal, tax, total, genbaAddress } = buildMtPdfLines(m);
+  const { lines, subtotal, genbaAddress } = buildMtPdfLines(m);
+  // 【2026-12-12-07】請求書の消費税は四捨五入（弥生のTWW・ARKの得意先が全件「税端数＝四捨五入」のため）。合計＝小計＋消費税
+  //   見積書・注文書などは今までどおり切り捨て（まれに見積書と請求書で消費税が1円違うことがある）
+  const tax = Math.round(subtotal * 0.1);
+  const total = subtotal + tax;
+  const zenkin = _mtSeikyuZenkin(m);
   const kaisha = _mtKaishaOf(m);
   // 請求書には見積り段階の注意事項（有効期限・キャンセル料など）は載せない。請求書専用の備考のみ表示する
   const seikyuMemoHtml = m.seikyuMemo ? '<p>' + m.seikyuMemo.replace(/\n/g,'<br>') + '</p>' : '';
@@ -25778,7 +25802,6 @@ function buildSeikyushoPdfHtml(m) {
         <div>${ci.bankName||''}　${ci.branchName ? ci.branchName+'支店' : ''}　${ci.accountType||'普通'}　${ci.accountNumber||''}</div>
         <div>口座名義：${ci.accountHolder||''}</div>
         ${ci.registNo ? '<div>登録番号：'+ci.registNo+'</div>' : ''}
-        <div style="color:#777;font-size:11px;margin-top:2px;">※恐れ入りますが、振込手数料は貴社にてご負担ください。</div>
       </div>` : `
       <div style="border:1px dashed #bbb;padding:10px 14px;font-size:11px;color:#999;margin-bottom:14px;">
         振込先情報が未設定です（${kaisha}）。「🏦 帳票の会社情報・振込先」から登録してください。
@@ -25788,7 +25811,7 @@ function buildSeikyushoPdfHtml(m) {
     <div style="width:100%;font-size:13px;">
       <div style="text-align:right;font-size:12px;color:#555;margin-bottom:2px;">請求日：${issueDateStr||''}</div>
       ${m.seikyuNo ? `<div style="text-align:right;font-size:12px;color:#555;margin-bottom:6px;">請求書番号：${m.seikyuNo}</div>` : '<div style="margin-bottom:6px;"></div>'}
-      ${_mtTitleHtml(kaisha, '≪ 御 請 求 書 ≫')}
+      ${_mtTitleHtml(kaisha, zenkin ? '≪ 御 請 求 書（前金）≫' : '≪ 御 請 求 書 ≫')}
 
       <table style="width:100%;border-collapse:collapse;margin-bottom:14px;border:none;">
         <tr>
