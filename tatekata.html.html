@@ -2437,6 +2437,7 @@ firebase.initializeApp({
     <input type="text" id="torihikiSearch" placeholder="🔍 取引先名・担当者で検索..." oninput="renderTorihikiList()" style="flex:1;">
     <button class="btn btn-secondary" style="padding:7px 12px;font-size:12px;white-space:nowrap;" onclick="document.getElementById('yayoiFileInput').click()" title="弥生の得意先リスト（Excel／CSV）から請求先・与信・締め日・支払サイトを読み込む">📥 弥生の得意先リストを読み込む</button>
     <input type="file" id="yayoiFileInput" accept=".xlsx,.xls,.csv" style="display:none;" onchange="onYayoiFileSelected(this)">
+    <button class="btn btn-secondary" style="padding:7px 12px;font-size:12px;white-space:nowrap;" onclick="exportYayoiTokuisakiCsv('ARK')" title="弥生コードのある取引先から、ARKの弥生（弥生販売27）に取り込む得意先台帳のCSVを作る">📤 弥生の得意先台帳CSV（ARK）</button>
   </div>
   <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;align-items:center;">
     <button id="torihikiFilterBtn-all" class="btn btn-primary" style="padding:7px 12px;font-size:12px;" onclick="switchTorihikiFilter('all')">すべて</button>
@@ -16242,6 +16243,69 @@ function _yyFileName(k, ch, nos, prac) {
   const lo = Math.min(...nos), hi = Math.max(...nos);
   return `${prac ? '練習_' : ''}${k}_弥生売上_${who}_${lo === hi ? lo : lo + '-' + hi}.csv`;
 }
+// 【2026-12-12-07】弥生の得意先台帳CSV（弥生販売27の得意先台帳インポート形式：84項目＋行末カンマ・Shift_JIS・見出しなし）
+//   TSASの取引先が元（TWWの弥生 → TSAS → ARKの弥生）。直すのはTSASで。弥生では［全て上書き］で取り込み直せる（売掛残高はそのまま）
+//   ・対象：弥生コードのある取引先（自社あて selfCode は除く）。同じコードの取引先が複数（住友林業HEの群馬・栃木＝北関東など）は1件にまとめ、名前は弥生の名称（印を外す）
+//   ・名前：TSASの名前（「請」「m」などの印は付けない）。略称：名前を24バイトまで。フリガナ：弥生の得意先リストの読み込みで覚えた値（t.yayoiKana）
+//   ・締グループ：前金＝99、月末＝31、N日締め＝N（2桁）。回収サイクル＝payRule.months＋1（翌月＝2）、回収日＝payRule.day（0＝31）
+//   ・税転嫁 7・金額端数 3・税端数 3・担当者 555・回収方法 201（振込 口座1）・手数料 当方負担・出力方法 郵送の取引先は印刷、ほかはPDF送信
+//   ・指定売上伝票・指定請求書は空欄（ONEの様式番号はARKの弥生に無いため。弥生の既定の書式を使う）
+function _yySjisLen(s) { return [...String(s)].reduce((n, ch) => n + (/^[\x00-\x7f\uff61-\uff9f]$/.test(ch) ? 1 : 2), 0); }
+function _yySjisCut(s, max) { let out = '', n = 0; for (const ch of String(s)) { const w = _yySjisLen(ch); if (n + w > max) break; out += ch; n += w; } return out; }
+function _yyCleanYayoiName(v) { return String(v || '').replace(/^[\s　]*[×★☆]+/, '').replace(/[\s　]+(請|hm|m)[\s　]*$/i, '').replace(/[\s　]+$/, '').trim(); }
+function exportYayoiTokuisakiCsv(k) {
+  const conf = YY_CONF[k] || {};
+  const groups = new Map();
+  (torihikiData || []).forEach(t => {
+    if (!t) return;
+    const code = String(t.yayoiCode || '').trim();
+    if (!code || code === conf.selfCode) return;
+    if (!groups.has(code)) groups.set(code, []);
+    groups.get(code).push(t);
+  });
+  const bad = [], warn = [], rows = [];
+  [...groups.keys()].sort().forEach(code => {
+    const ts = groups.get(code), t = ts.find(x => x.yayoiName) || ts[0];
+    if (!/^\d{14}$/.test(code)) { bad.push(`${t.name}（弥生コード「${code}」が14桁の数字ではない）`); return; }
+    const k2 = t.seikyusaki || {};
+    let name = ts.length > 1 ? (_yyCleanYayoiName(t.yayoiName) || t.name) : t.name;
+    if (ts.length > 1 && !t.yayoiName) warn.push(`${t.name}ほか（同じ弥生コードの取引先が${ts.length}件。弥生の名称が無いので「${t.name}」で出しました。弥生の得意先リストを読み込み直してください）`);
+    name = _yySjisFix(name);
+    if (_yySjisLen(name) > 60) { warn.push(`${name}（名前が長いので60バイトで切りました）`); name = _yySjisCut(name, 60); }
+    const kana = _yySjisFix(t.yayoiKana || '');
+    if (!kana) warn.push(`${name}（フリガナなし）`);
+    let shime = '';
+    if (t.zenkin) shime = '99';
+    else if (t.shimete === '月末締め') shime = '31';
+    else { const mm = String(t.shimete || '').match(/^(\d+)日締め$/); if (mm) shime = String(parseInt(mm[1])).padStart(2, '0'); }
+    if (!shime) { bad.push(`${name}（締め日が未設定）`); return; }
+    const pr = t.payRule || {};
+    let cycle = '2', day = '31';
+    if (pr.mode === 'month' && pr.months != null) { cycle = String(Math.min(7, (parseInt(pr.months) || 0) + 1)); day = String(parseInt(pr.day) ? parseInt(pr.day) : 31); }
+    else if (!t.zenkin) warn.push(`${name}（支払サイトが「月」ではないので翌月末で出しました）`);
+    const yoshin = t.yoshin === 'unlimited' ? '9999999999' : String(parseInt(String(t.yoshin || '').replace(/[,円\s]/g, '')) || 0);
+    const mails = [k2.sub1, k2.sub2, k2.sub3].map(x => String(x || '').trim()).filter(x => x.includes('@'));
+    const addr1 = k2.addr1 || (k2.same !== false ? t.address : '') || '';
+    const sendGroups = Array(6).fill(0).flatMap(() => ['0', '', '', '', '', '']);
+    rows.push([
+      code, name, kana, _yySjisCut(name, 24), k2.zip || '', _yySjisFix(addr1), _yySjisFix(k2.addr2 || ''), _yySjisFix(k2.busho || ''), '', _yySjisFix(k2.tanto || ''), k2.keisho || '御中',
+      t.tel || '', t.fax || '', '', '', '', '', '', '', '', '', '1', '1', '1', '100.0', code, shime, YY_ZEI_TENKA, '201', cycle, day, '1', '',
+      yoshin, YY_KIN_HASU, YY_ZEI_HASU, YY_TANTO, _yySjisCut(_yySjisFix(t.yayoiMemo || ''), 184), k2.mail || '', '', '1', '',
+      k2.sofu === 'yuso' ? '1' : '2', mails[0] || '', mails[1] || '', mails[2] || '', '', '', ...sendGroups,
+    ]);
+  });
+  if (!rows.length) { alert('出力できる取引先がありません'); return; }
+  const allText = rows.map(r => r.join('')).join('');
+  const um = _yyUnmappable(allText);
+  if (um) { alert(`⚠️ Shift_JISにできない文字があるため出せません：${um}\n取引先の名前・住所などを直してください。`); return; }
+  if (!confirm(`ARKの弥生に取り込む得意先台帳CSVを出します。\n\n出す取引先：${rows.length}件` +
+    (bad.length ? `\n出さない取引先：${bad.length}件\n${bad.slice(0, 15).map(x => '・' + x).join('\n')}${bad.length > 15 ? '\n…' : ''}` : '') +
+    (warn.length ? `\n\n注意：${warn.length}件\n${warn.slice(0, 10).map(x => '・' + x).join('\n')}${warn.length > 10 ? '\n…' : ''}` : '') +
+    `\n\n弥生：［ファイル］→［インポート］→「台帳のインポート」→ 得意先。すでにある得意先は［全て上書き］（売掛残高はそのまま）。取り込む前にバックアップしてください。\n\n出しますか？`)) return;
+  const d = new Date();
+  _yyDownload(rows, `${k}_弥生得意先台帳_${_baYmd(d).replace(/-/g, '')}_${rows.length}件.csv`);
+  showToast(`📤 得意先台帳CSVを出力しました（${rows.length}件）`);
+}
 // 【2026-12-12-07】練習用の伝票番号：このPC（ブラウザ）で続き番号にする（毎回 99000001 からにならないように）。本番の記録には触らない
 function _yyPracNos(k, n) {
   const key = 'tsas_yyPracSeq_' + k;
@@ -19399,9 +19463,11 @@ const YAYOI_COLS = {
   fax: ['FAX番号', 'FAX', 'ファックス番号', 'ファクス番号'],
   // 2026-11-10-04 追加：電話番号（取引先の代表電話番号へ）
   tel: ['TEL', '電話番号', 'TEL番号'],
+  // 2026-12-12-07 追加：フリガナ（ARKの弥生へ出す得意先台帳CSVに使う。取引先の t.yayoiKana に覚えるだけ）
+  kana: ['フリガナ'],
 };
 // 必須ではない列（無くても「無い列」として警告しない）
-const YAYOI_OPTIONAL = ['tanto2', 'bunrui1', 'bunrui2', 'memo', 'fax', 'tel'];
+const YAYOI_OPTIONAL = ['tanto2', 'bunrui1', 'bunrui2', 'memo', 'fax', 'tel', 'kana'];
 // 名前の印：「請」＝専用請求書、「m」＝前金、「hm」＝半金前金、先頭の「×」＝使わない（2026-11-07 経理確認済み）
 function _yyMark(name) {
   const n = String(name || '').normalize('NFKC');
@@ -19509,7 +19575,8 @@ function _yayoiParse(rows) {
     }
     const mark = _yyMark(name);
     if (mark === 'm' || mark === 'hm') zenkin = true;
-    list.push({ code, name, zip: v('zip'), addr1: v('addr1'), addr2: v('addr2'), busho: v('busho'), tanto: v('tanto'),
+    const kana = col.kana != null ? String(r[col.kana] ?? '').trim() : ''; // 弥生の半角カナのまま
+    list.push({ code, name, kana, zip: v('zip'), addr1: v('addr1'), addr2: v('addr2'), busho: v('busho'), tanto: v('tanto'),
       keisho: v('keisho'), mail: v('mail'), fax: v('fax'), tel: v('tel'), yoshin: yoshinNum, shimete, zenkin, payRule, payNote,
       tatekata, tantoName, mark, sofu, hikkaku, memo, kyosanRate, kyosanNote,
       senyo: mark === '請', zenkinNote: mark === 'hm' ? '半金前金' : null });
@@ -19751,6 +19818,8 @@ function applyYayoiImport() {
     if (keys && _yayoiApplyOne(it.t, it.y, it.diff.filter(d => keys.has(d.key)))) n++;
     // 反映しなかった項目も含め、今回の弥生の値を「前回の弥生の値」として記録（次回、同じ値なら出さない）
     it.t.yayoiBase = _yayoiVals(it.y); based++;
+    if (it.y.kana) it.t.yayoiKana = it.y.kana; // 【2026-12-12-07】フリガナと弥生の名称を覚える（画面の変更点には出さない）
+    it.t.yayoiName = it.y.name;
   });
   document.querySelectorAll('#yayoiImportModal .yy-pick').forEach(sel => {
     if (!sel.value) return;
@@ -19759,6 +19828,8 @@ function applyYayoiImport() {
     if (!t) return;
     if (_yayoiApplyOne(t, it.y, _yayoiDiff(t, it.y))) n++;
     t.yayoiBase = _yayoiVals(it.y); based++;
+    if (it.y.kana) t.yayoiKana = it.y.kana; // 【2026-12-12-07】
+    t.yayoiName = it.y.name;
   });
   if (n || based) saveTorihiki();
   closeYayoiModal();
@@ -19782,6 +19853,8 @@ function applyYayoiBaseOnly() {
   if (!confirm(`TSASの値は変えずに、このファイル（${st.fileName}）の弥生の値を ${targets.length}件の取引先の「前回の弥生の値」として記録します。\n\n前回TSASに読み込んだファイルと同じものを使ってください（新しいファイルで記録すると、弥生の変更が反映の対象に出なくなります）。\n\n記録しますか？`)) return;
   targets.forEach(([t, y]) => {
     t.yayoiBase = _yayoiVals(y);
+    if (y.kana) t.yayoiKana = y.kana; // 【2026-12-12-07】
+    t.yayoiName = y.name;
     if (!t.yayoiCode) t.yayoiCode = y.code;
   });
   saveTorihiki();
