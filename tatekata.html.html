@@ -22781,7 +22781,7 @@ function _snRenderLines() {
     </div>`).join('')
     : '<div style="font-size:12px;color:var(--text-muted);padding:6px 0;">明細がありません。「📅 カレンダーから取り込む」か「＋ 行を追加」で作ります。</div>';
   const sub = st.lines.reduce((s, l) => s + _snLineAmount(l), 0);
-  const tax = Math.floor(sub * 0.1);
+  const tax = Math.round(sub * 0.1); // 【2026-12-12-07】消費税は四捨五入（弥生の得意先と同じ）
   document.getElementById('sn_totals').innerHTML = `小計 <strong>${formatMoney(sub)}</strong>　消費税 ${formatMoney(tax)}　合計 <strong style="color:var(--accent);font-size:15px;">${formatMoney(sub + tax)}</strong>`;
 }
 function saveShanaiMt() {
@@ -22807,7 +22807,7 @@ function saveShanaiMt() {
     shanaiLines: lines,
     memo: document.getElementById('sn_memo').value.trim(),
     items: [], comments: [],
-    subtotal, total: subtotal + Math.floor(subtotal * 0.1),
+    subtotal, total: subtotal + Math.round(subtotal * 0.1), // 【2026-12-12-07】四捨五入
     status: old ? (old.status || 'won') : 'won',
   };
   if (old) mitsumoriData[mitsumoriData.indexOf(old)] = rec; else mitsumoriData.push(rec);
@@ -24802,7 +24802,7 @@ function calcMtTotal() {
     }
   }
 
-  const tax = Math.floor(subtotal * 0.1);
+  const tax = Math.round(subtotal * 0.1); // 【2026-12-12-07】消費税は四捨五入（弥生のTWW・ARKの得意先が全件「税端数＝四捨五入」）
   const total = subtotal + tax;
 
   window._mtCurrentLines = lines;
@@ -25277,15 +25277,16 @@ function buildMtPdfLines(m) {
       return [md + (l.desc || ''), q.toFixed(1), l.unit || '人', Math.round(t), Math.round(q * t), l.biko || ''];
     });
     const subtotal = m.subtotal || 0;
-    return { lines, subtotal, tax: Math.floor(subtotal * 0.1), total: m.total || 0, genbaAddress: '' };
+    return { lines, subtotal, tax: Math.round(subtotal * 0.1), total: subtotal + Math.round(subtotal * 0.1), genbaAddress: '' }; // 【2026-12-12-07】四捨五入・合計は小計＋消費税
   }
   const isUke = m.type === 'uke';
   const getV = (key, def='') => { const it = (m.items||[]).find(x=>x.key===key); return it ? it.value : def; };
 
   const lines = [];
   const subtotal = m.subtotal || 0;
-  const tax = Math.floor(subtotal * 0.1);
-  const total = m.total || 0;
+  // 【2026-12-12-07】消費税は四捨五入、合計は保存済みの値ではなく小計＋消費税（古い見積りの切り捨ての合計が帳票に出ないように）
+  const tax = Math.round(subtotal * 0.1);
+  const total = subtotal + tax;
   const genbaAddress = isUke ? getV('uke_genbaAddress','') : getV('genbaAddress','');
 
   if (isUke) {
@@ -25784,8 +25785,7 @@ function _mtSeikyuZenkin(m) {
 }
 function buildSeikyushoPdfHtml(m) {
   const { lines, subtotal, genbaAddress } = buildMtPdfLines(m);
-  // 【2026-12-12-07】請求書の消費税は四捨五入（弥生のTWW・ARKの得意先が全件「税端数＝四捨五入」のため）。合計＝小計＋消費税
-  //   見積書・注文書などは今までどおり切り捨て（まれに見積書と請求書で消費税が1円違うことがある）
+  // 【2026-12-12-07】消費税は四捨五入・合計＝小計＋消費税（見積書・注文書なども同じ＝buildMtPdfLines）
   const tax = Math.round(subtotal * 0.1);
   const total = subtotal + tax;
   const zenkin = _mtSeikyuZenkin(m);
