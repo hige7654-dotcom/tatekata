@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-12-05';
+const BUILD_VERSION = '2026-12-12-06';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -15990,6 +15990,11 @@ function _baRakuParts(card, linkedIds) {
     // 【2026-12-12-04】見積りの探し方：同じ取引先（別名含む）の受注の見積りで、
     //   ①物件名が同じ（空白・全角半角の違いは無視）→ 無ければ ②「様」「邸」「様邸」や（ ）の中の違いも無視して同じ
     //   候補が複数：金額がカレンダーと同じ見積り → 無ければ全部の合計がカレンダーと同じなら全部（追加工事の見積りなど）→ 無ければ新しいもの
+    // 【2026-12-12-06】見積りの［CSV］から：その見積りだけ
+    if (it.mtObj) {
+      const r = buildMtPdfLines(it.mtObj);
+      return { it, src: '見積り', m: it.mtObj, ms: [it.mtObj], title: it.bukken, kanko: it.done, period, subtotal: r.subtotal || 0, lines: r.lines, note: '' };
+    }
     // 【2026-12-12-05】工事に見積りが紐づいていれば、それ（契約＋追加工事）を使う
     const lk = it.mtLink && (it.mtLink.base.length || it.mtLink.extra.length) ? [...it.mtLink.base, ...it.mtLink.extra] : null;
     if (lk) {
@@ -16134,7 +16139,15 @@ function _yyCheck(it, prac, linkedIds) {
   const tr = it.tr;
   if (!tr) errs.push('取引先が取引先管理に見つかりません');
   else if (!String(tr.yayoiCode || '').trim()) errs.push('取引先の「弥生コード」が空欄です（取引先管理で入れてください）');
-  if (!it.done || it.done > _baYmd(new Date())) errs.push('まだ完工していません（完工日が今日より後）');
+  if (it.kind === 'mt' && !it.done) errs.push('完工日（伝票日付）が分かりません。下の欄に入れてください');
+  else if (!it.done || it.done > _baYmd(new Date())) errs.push('まだ完工していません（完工日が今日より後）');
+  if (it.kind === 'mt') {
+    if (it.calErr) errs.push(it.calErr);
+    if (!it.job && it.how !== '手入力' && it.done) warns.push('カレンダーの工事が見つからないため、金額の照合はしていません');
+    if (it.how === '金額が同じ工事' || it.how === '物件名の一部が同じ工事') warns.push(`${it.how}「${it.job.bukken}」の完工日を使います。違う工事なら完工日を直してください`);
+    if (it.how === '手入力') warns.push('完工日を手で入れました。カレンダーの金額との照合はしていません');
+    if (it.mtObj && it.mtObj.status !== 'won') warns.push('受注になっていない見積りです（出すと「受注」にします）');
+  }
   if (!it.dl) errs.push('取引先の締め日が未設定です');
   else if (!prac && it.dl < YY_CONF[it.kaisha].from) errs.push(`${_baMd(it.dl)}締め＝切り替え前（テクノONEが弥生に入れる分）なので出しません`);
   let p = null;
@@ -16153,7 +16166,7 @@ function _yyCheck(it, prac, linkedIds) {
     if (p.missing) errs.push(`紐づいた見積りのうち${p.missing}件が見つかりません（削除された見積り）。［見積りを選ぶ］で選び直してください`);
     if (p.notWon && p.notWon.length) warns.push(`紐づいた見積りが受注になっていません：${p.notWon.join('・')}`);
     if (p.dupNote) warns.push(p.dupNote);
-    if (p.byName) warns.push(`見積りが紐づいていないため、物件名で探しました（「${[...new Set(p.ms.map(m => m.bukken))].join('・')}」）。合っていれば［この見積りで紐づける］`);
+    if (p.byName && it.kind !== 'mt') warns.push(`見積りが紐づいていないため、物件名で探しました（「${[...new Set(p.ms.map(m => m.bukken))].join('・')}」）。合っていれば［この見積りで紐づける］`);
     else if (p.looseNote) warns.push(p.looseNote);
     if (p.src === '一式' && it.kind === 'job') warns.push((p.note || '見積りが紐づいておらず、物件名でも見つからないため「建方工事一式」の1行で出します') + '。見積りがあれば［見積りを選ぶ］');
   }
@@ -16206,7 +16219,7 @@ async function openYayoiCsv(opts) {
   opts = opts || {};
   const k = opts.kaisha || 'ARK';
   try { await _yyLoad(k); } catch (e) { alert('⚠️ 弥生CSVの出力済の記録を読み込めませんでした。通信を確認して、もう一度開いてください。'); return; }
-  window._yyM = { k, keys: opts.keys || null, title: opts.title || '', tab: 'todo', prac: false, code13: false, sel: null };
+  window._yyM = { k, keys: opts.keys || null, mtId: opts.mtId != null ? opts.mtId : null, mtDate: '', mtJobKey: '', title: opts.title || '', tab: 'todo', prac: false, code13: false, sel: null };
   _yyRender();
 }
 function openYayoiCsvForCard(cardIdx) {
@@ -16214,28 +16227,76 @@ function openYayoiCsvForCard(cardIdx) {
   if (!card) return;
   openYayoiCsv({ kaisha: card.kaisha, keys: card.items.map(_yyKey), title: `${card.torihiki}（${_baMd(card.deadline)}締め）の未請求分` });
 }
+// 【2026-12-12-06】見積り一覧の［📤 CSV］：その見積りをそのまま伝票1枚にする（見積りが起点。紐づけ不要）
+//   売上キー M|見積りid。伝票日付＝完工日：①この見積りが紐づいた工事 ②名前で見つかる工事 ③カレンダー・売上調整（_mtCsvInfo）
+//   見つからなければ画面で日付を入れる。見つかった工事の金額と合わなければ止める（その工事のほかの見積りとの合計で合えばよい）
+function _yyMtItem(m, k, dateOverride, jobKey) {
+  const tr = _baTorihikiRec(m.torihiki);
+  const linked = _mtLinkedIds();
+  let job = null, how = '', cands = [];
+  const jobs = _yyCollect(k).filter(it => it.kind === 'job' && it.tr && it.tr === tr);
+  job = jobs.find(it => it.mtLink && [...it.mtLink.base, ...it.mtLink.extra].includes(m.id)) || null;
+  if (job) how = '紐づけ';
+  else if (jobKey) { job = jobs.find(it => it.key === jobKey) || null; if (job) how = '選んだ工事'; }
+  if (!job) {
+    job = jobs.find(it => { try { const p = _baRakuParts({ tr, items: [it] }, linked)[0]; return !!(p.ms && p.ms.some(x => x.id === m.id)); } catch (e) { return false; } }) || null;
+    if (job) how = '物件名';
+  }
+  if (!job) {
+    // カレンダーは名前を略すことが多い：名前の一部（「井上様」と「井上良範様邸」）と金額で探す。ほかの見積りが紐づいた工事は除く
+    const ml = _baLooseName(m.bukken), amt = m.subtotal || 0;
+    const free = jobs.filter(it => !(it.mtLink && (it.mtLink.base.length || it.mtLink.extra.length)));
+    const pre = free.filter(it => { const jl = _baLooseName(it.bukken); return jl.length >= 2 && ml.length >= 2 && (ml.startsWith(jl) || jl.startsWith(ml)); });
+    const same = free.filter(it => (it.amount || 0) === amt);
+    const both = pre.filter(it => same.includes(it));
+    if (both.length === 1) { job = both[0]; how = '物件名の一部と金額が同じ工事'; }
+    else if (!both.length && pre.length === 1) { job = pre[0]; how = '物件名の一部が同じ工事'; }
+    else if (!both.length && !pre.length && same.length === 1) { job = same[0]; how = '金額が同じ工事'; }
+    else cands = [...new Set([...both, ...pre, ...same])].sort((a, b) => (b.done || '').localeCompare(a.done || '')).slice(0, 20);
+  }
+  let done = '', note = '';
+  if (job) done = job.done;
+  else { try { const info = _mtCsvInfo(m); if (info.kanko) { done = info.kanko; how = info.kankoSrc || 'カレンダー'; } else note = info.calNote || ''; } catch (e) {} }
+  if (dateOverride) { done = dateOverride; how = '手入力'; }
+  const cd = tr ? _baCloseDay(tr) : null;
+  const dl = done && cd !== null ? _baBuckets(done, cd).sDeadline : '';
+  let calErr = '';
+  if (job && !dateOverride) {
+    const p = _baRakuParts({ tr, items: [job] }, linked)[0];
+    const okAlone = (m.subtotal || 0) === (job.amount || 0);
+    const okSum = p && p.ms && p.ms.some(x => x.id === m.id) && (p.subtotal || 0) === (job.amount || 0);
+    if (!okAlone && !okSum) calErr = `見積り ${formatMoney(m.subtotal || 0)} とカレンダーの工事「${job.bukken}」${formatMoney(job.amount || 0)} が違います。どちらかを直すまで出せません`;
+  }
+  return { kind: 'mt', key: `M|${m.id}`, mtObj: m, sKey: null, mtLink: null, torihiki: tr ? tr.name : m.torihiki, bukken: m.bukken || '物件名未定', tr, kaisha: k,
+    amount: m.subtotal || 0, start: done, done, dl, job, how, calErr, calNote: note, cands };
+}
 function openYayoiCsvForMt(id) {
   const m = mitsumoriData.find(x => x.id === id);
   if (!m) return;
   const k = m.kaisha || 'TWW';
   if (!YY_CONF[k]) { alert(`弥生用CSVは今は${Object.keys(YY_CONF).join('・')}だけです。`); return; }
-  if (m.status !== 'won') { alert('弥生用CSVは「受注」の見積りから出します。\n工事が終わったら、見積りを「受注」にしてからもう一度押してください。'); return; }
-  const tr = _baTorihikiRec(m.torihiki);
-  const linked = _mtLinkedIds();
-  const items = _yyCollect(k).filter(it => {
-    if (it.chouseiId != null) return ((chouseiData || []).find(c => c.id === it.chouseiId) || {}).mtId === m.id;
-    if (!it.tr || it.tr !== tr || it.kind !== 'job') return false;
-    if (it.mtLink && [...it.mtLink.base, ...it.mtLink.extra].includes(m.id)) return true;
-    try { const p = _baRakuParts({ tr, items: [it] }, linked)[0]; return !!(p.ms && p.ms.some(x => x.id === m.id)); } catch (e) { return false; }
-  });
-  if (!items.length) {
-    alert(`この見積りに当たる${k}の売上が見つかりません。\n\n弥生用CSVは「カレンダーの工事（または売上調整）」ごとに出します。次を確認してください：\n・カレンダーに、同じ取引先・同じ物件名の工事があるか（空白・全角半角、「様」「邸」、（ ）の中の違いは無視します）\n・その工事の会社が「${k}」になっているか\n・完工日が${YY_MIN_DONE.replace(/-/g, '/')}以降か`);
-    return;
-  }
-  openYayoiCsv({ kaisha: k, keys: items.map(it => it.key), title: `見積り：${m.torihiki}｜${m.bukken}` });
+  openYayoiCsv({ kaisha: k, mtId: id, title: `見積り：${m.torihiki}｜${m.bukken || '物件名未定'}` });
+}
+function _yySetMtDate(v) { const M = window._yyM; if (!M) return; M.mtDate = v || ''; M.sel = null; _yyRender(); }
+function _yySetMtJob(v) { const M = window._yyM; if (!M) return; M.mtJobKey = v || ''; M.mtDate = ''; M.sel = null; _yyRender(); }
+// 見積りの［CSV］で出したもの（M|）で、工事の見積りがすべて出力済か
+function _yyCoveredByMt(k, p) {
+  if (!p || !p.ms || !p.ms.length) return null;
+  const out = _yySt(k).out;
+  const hits = p.ms.map(m => Object.entries(out).find(([key, o]) => key.startsWith('M|') && o && (o.mtIds || [o.mtId]).includes(m.id)));
+  return hits.every(Boolean) ? hits.map(h => ({ key: h[0], ...h[1] })) : null;
 }
 function _yyList() {
   const M = window._yyM, st = _yySt(M.k);
+  if (M.mtId != null) {
+    const m = mitsumoriData.find(x => x.id === M.mtId);
+    if (!m) return [];
+    const it = _yyMtItem(m, M.k, M.mtDate, M.mtJobKey);
+    const c = _yyCheck(it, M.prac);
+    const out = st.out[it.key] || null;
+    const mtOut = !out ? _yyOutByMt(M.k, m.id, it.key) : null;
+    return [{ it, ...c, out, mtOut }];
+  }
   const all = _yyCollect(M.k);
   let list;
   if (M.keys) { const ks = new Set(M.keys); list = all.filter(it => ks.has(it.key)); }
@@ -16246,9 +16307,10 @@ function _yyList() {
   return list.map(it => {
     const c = _yyCheck(it, M.prac, linkedIds);
     const out = st.out[it.key] || null;
-    const mtOut = !out && c.p && c.p.ms ? c.p.ms.map(m => _yyOutByMt(M.k, m.id, it.key)).find(Boolean) || null : null;
-    return { it, ...c, out, mtOut };
-  });
+    const cov = !out ? _yyCoveredByMt(M.k, c.p) : null;
+    const mtOut = !out && !cov && c.p && c.p.ms ? c.p.ms.map(m => _yyOutByMt(M.k, m.id, it.key)).find(Boolean) || null : null;
+    return { it, ...c, out, mtOut, cov };
+  }).filter(r => M.keys || !r.cov); // 一覧：見積りの［CSV］で全部出したものは出さない
 }
 function _yyRender() {
   const M = window._yyM; if (!M) return;
@@ -16258,10 +16320,11 @@ function _yyRender() {
   if (M.tab === 'done') {
     const ents = Object.entries(st.out).sort((a, b) => (b[1].no || 0) - (a[1].no || 0));
     const nowAmt = new Map(_yyCollect(M.k).map(it => [it.key, it.amount || 0]));
+    mitsumoriData.forEach(m => nowAmt.set(`M|${m.id}`, m.subtotal || 0));
     body = `<div style="font-size:11px;color:var(--text-muted);margin-bottom:6px;">弥生への取り込みに失敗した・出す売上を間違えたときは［印を外す］で未出力に戻せます（弥生に取り込み済みの伝票は、弥生側で削除してから）。伝票番号は印を外すと次に出したとき新しい番号になります。</div>
       <div style="max-height:52vh;overflow-y:auto;">${ents.length ? ents.map(([key, o]) => `<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px dashed var(--border);font-size:12px;">
         <span style="font-family:'DM Mono',monospace;font-weight:700;min-width:74px;">${esc(o.no)}</span>
-        <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(o.tr)}｜<b>${esc(o.bk)}</b>${key.startsWith('D|') ? `（${parseInt(key.slice(-2))}月出来高）` : ''}</span>
+        <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(o.tr)}｜<b>${esc(o.bk)}</b>${key.startsWith('D|') ? `（${parseInt(key.slice(-2))}月出来高）` : ''}${key.startsWith('M|') ? ' <span style="font-size:10px;color:#1976d2;">見積り</span>' : ''}</span>
         <span style="color:var(--text-muted);white-space:nowrap;">完工 ${o.done ? _baMd(o.done) : '−'}</span>
         <span style="font-family:'DM Mono',monospace;white-space:nowrap;min-width:84px;text-align:right;">${formatMoney(o.amt || 0)}${nowAmt.has(key) && nowAmt.get(key) !== (o.amt || 0) ? `<br><span style="color:#e53935;font-size:10px;">今 ${formatMoney(nowAmt.get(key))}</span>` : ''}</span>
         <span style="color:var(--text-muted);white-space:nowrap;font-size:11px;" title="${esc(o.by)}">${o.at ? o.at.slice(5, 16).replace('T', ' ') : ''}${(o.n || 1) > 1 ? `（${o.n}回目）` : ''}</span>
@@ -16271,14 +16334,15 @@ function _yyRender() {
     const list = _yyList();
     M.rows = list;
     // カード・見積りから開いたときは、出せるものに最初からチェック。一覧から開いたときはチェックなし（選んだものだけ出す）
-    if (!M.sel) M.sel = new Set(M.keys ? list.filter(r => !r.errs.length && !r.out && !r.mtOut).map(r => r.it.key) : []);
-    const kindLabel = it => it.kind === 'deki' ? `<span style="font-size:10px;color:#ab47bc;border:1px solid #ab47bc;border-radius:4px;padding:0 4px;">${parseInt(it.dekiYm.slice(5))}月出来高</span>`
+    if (!M.sel) M.sel = new Set((M.keys || M.mtId != null) ? list.filter(r => !r.errs.length && !r.out && !r.mtOut && !r.cov).map(r => r.it.key) : []);
+    const kindLabel = it => it.kind === 'mt' ? '<span style="font-size:10px;color:#1976d2;border:1px solid #1976d2;border-radius:4px;padding:0 4px;">見積り</span>' : it.kind === 'deki' ? `<span style="font-size:10px;color:#ab47bc;border:1px solid #ab47bc;border-radius:4px;padding:0 4px;">${parseInt(it.dekiYm.slice(5))}月出来高</span>`
       : it.kind === 'chousei' ? '<span style="font-size:10px;color:var(--text-muted);border:1px solid var(--border);border-radius:4px;padding:0 4px;">売上調整</span>' : '';
     const rows = list.map((r, i) => {
       const it = r.it, dis = r.errs.length > 0;
       const changed = r.out && (r.out.amt || 0) !== (it.amount || 0);
       const status = changed ? `<span style="color:#e53935;font-weight:700;">⚠️ 出力済 ${esc(r.out.no)} の後に金額が変わりました（出力時 ${formatMoney(r.out.amt || 0)} → 今 ${formatMoney(it.amount || 0)}）。弥生で伝票番号 ${esc(r.out.no)} を削除してから出し直してください</span>`
         : r.out ? `<span style="color:#1976d2;font-weight:700;">出力済 ${esc(r.out.no)}（${r.out.at ? _baMd(r.out.at.slice(0, 10)) : ''}）→ もう一度出すと弥生で2倍になります</span>`
+        : r.cov ? `<span style="color:#1976d2;font-weight:700;">見積りの［CSV］で出力済（${r.cov.map(o => esc(o.no)).join('・')}）→ もう一度出すと弥生で2倍になります</span>`
         : r.mtOut ? `<span style="color:#e53935;font-weight:700;">同じ見積りが別の売上で出力済（${esc(r.mtOut.no)}・${esc(r.mtOut.bk)}）</span>` : '';
       return `<div style="display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-top:1px dashed var(--border);font-size:12px;">
         <input type="checkbox" class="yy-sel" data-i="${i}" ${dis ? 'disabled' : ''} ${!dis && M.sel.has(it.key) ? 'checked' : ''} onchange="_yyToggle(${i}, this.checked)" style="width:16px;height:16px;margin-top:2px;">
@@ -16288,6 +16352,12 @@ function _yyRender() {
           ${status ? `<br>${status}` : ''}
           ${r.errs.map(e => `<br><span style="color:#e53935;">⛔ ${esc(e)}</span>`).join('')}
           ${r.warns.map(e => `<br><span style="color:#f57c00;">⚠️ ${esc(e)}</span>`).join('')}
+          ${it.kind === 'mt' ? `<br><span style="display:inline-flex;gap:6px;align-items:center;margin-top:3px;flex-wrap:wrap;">
+            <span>完工日（伝票日付）</span><input type="date" value="${esc(it.done || '')}" onchange="_yySetMtDate(this.value)" style="width:auto;padding:2px 6px;font-size:12px;">
+            <span style="color:var(--text-muted);">${it.how === '手入力' ? '手で入れた日付' : it.how ? `${esc(it.how)}：${it.job ? `カレンダー「${esc(it.job.bukken)}」${formatMoney(it.job.amount || 0)}` : ''}` : it.cands && it.cands.length ? '右の一覧から工事を選ぶか、完工日を入れてください' : 'カレンダーに見つかりません。完工日を入れてください'}</span>
+            ${it.cands && it.cands.length && !it.job ? `<select onchange="_yySetMtJob(this.value)" style="width:auto;padding:2px 6px;font-size:12px;"><option value="">― カレンダーの工事を選ぶ ―</option>${it.cands.map(c => `<option value="${esc(c.key)}">${esc(c.bukken)}（完工 ${_baMd(c.done)}・${formatMoney(c.amount || 0)}）</option>`).join('')}</select>` : ''}
+            ${M.mtJobKey && it.how === '選んだ工事' ? `<button type="button" class="btn btn-secondary btn-sm" style="font-size:10px;padding:2px 8px;" onclick="_yySetMtJob('')">選び直す</button>` : ''}
+          </span>` : ''}
           ${it.kind === 'job' && r.p ? `<br><span style="display:inline-flex;gap:6px;margin-top:3px;">
             ${r.p.byName ? `<button type="button" class="btn btn-secondary btn-sm" style="font-size:10px;padding:2px 8px;" onclick="_yyLinkConfirm(${i})">🔗 この見積りで紐づける</button>` : ''}
             <button type="button" class="btn btn-secondary btn-sm" style="font-size:10px;padding:2px 8px;" onclick="_yyLinkPick(${i})">🔗 見積りを${r.p.linked ? '選び直す' : '選ぶ'}</button>
@@ -16298,9 +16368,9 @@ function _yyRender() {
         <span style="font-family:'DM Mono',monospace;white-space:nowrap;">${formatMoney(it.amount || 0)}</span>
       </div>`;
     }).join('');
-    const hidden = M.keys ? 0 : _yyCollect(M.k).filter(it => !st.out[it.key] && !M.prac && it.dl && it.dl < YY_CONF[M.k].from).length;
+    const hidden = (M.keys || M.mtId != null) ? 0 : _yyCollect(M.k).filter(it => !st.out[it.key] && !M.prac && it.dl && it.dl < YY_CONF[M.k].from).length;
     body = `<div style="font-size:11px;color:var(--text-muted);margin-bottom:6px;line-height:1.6;">${M.title ? `<b style="color:var(--text);">${esc(M.title)}</b><br>` : ''}1件＝弥生の売上伝票1枚（伝票日付＝完工日・税抜・最後に物件名の行）。出力すると「出力済」になり、この一覧に出なくなります。<br>
-      ${M.keys ? '' : `まだ弥生に出していない売上です（締めの早い順）。出すものにチェックを入れてください。${hidden ? `<br>切り替え前（${YY_CONF[M.k].from.replace(/-/g, '/')}より前の締め＝テクノONEの分）の${hidden}件は出しません。` : ''}`}</div>
+      ${M.mtId != null ? 'この見積りの明細で伝票を1枚作ります（追加工事の見積りは、その見積りの［CSV］で別の伝票になります）。<br>' : ''}${(M.keys || M.mtId != null) ? '' : `まだ弥生に出していない売上です（締めの早い順）。出すものにチェックを入れてください。${hidden ? `<br>切り替え前（${YY_CONF[M.k].from.replace(/-/g, '/')}より前の締め＝テクノONEの分）の${hidden}件は出しません。` : ''}`}</div>
       ${M.prac ? '<div style="font-size:12px;font-weight:700;color:#fff;background:#6d4c41;border-radius:6px;padding:4px 8px;margin-bottom:6px;">🧪 練習用：出力済の印を付けません・伝票番号は 99000001〜の仮番号・切り替え前の売上も出せます。本番の弥生には取り込まないでください</div>' : ''}
       <div style="max-height:46vh;overflow-y:auto;">${rows || '<div style="font-size:12px;color:var(--text-muted);padding:6px 0;">出す売上はありません</div>'}</div>
       <div id="yySum" style="font-size:12px;margin-top:8px;text-align:right;"></div>
@@ -16318,7 +16388,7 @@ function _yyRender() {
   const tabBtn = (t, label) => `<button class="btn ${M.tab === t ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="_yySetTab('${t}')">${label}</button>`;
   ov.innerHTML = `<div class="modal" style="max-width:760px;">
     <div class="modal-title"><span>📤 弥生用CSV（${esc(YY_CONF[M.k].label)}・売上伝票）</span><button class="modal-close" onclick="document.getElementById('yyModal').classList.remove('open')">✕</button></div>
-    <div style="display:flex;gap:6px;margin-bottom:8px;">${M.keys ? '' : tabBtn('todo', 'まだ出していない売上')}${tabBtn('done', `出力済（${Object.keys(st.out).length}件）`)}${M.keys && M.tab === 'done' ? tabBtn('todo', '戻る') : ''}</div>
+    <div style="display:flex;gap:6px;margin-bottom:8px;">${(M.keys || M.mtId != null) ? '' : tabBtn('todo', 'まだ出していない売上')}${tabBtn('done', `出力済（${Object.keys(st.out).length}件）`)}${(M.keys || M.mtId != null) && M.tab === 'done' ? tabBtn('todo', '戻る') : ''}</div>
     ${body}
   </div>`;
   ov.classList.add('open');
@@ -16440,6 +16510,7 @@ async function execYayoiCsv() {
     alert(`⚠️ この画面を開いた後に、ほかの人が次の売上を弥生用CSVに出していました。CSVは出していません。\n\n${res.conflicts.map(r => `・${r.it.bukken}`).join('\n')}\n\n一覧を最新にしたので、確認してからもう一度出してください。`);
     M.sel = null; _yyRender(); return;
   }
+  ch.forEach(r => { if (r.it.mtObj && r.it.mtObj.status !== 'won') { try { setMtStatus(r.it.mtObj.id, 'won'); } catch (e) {} } });
   const rows = [];
   ch.forEach(r => rows.push(..._yyRows(r.it, r.p, res.nos[r.it.key], {})));
   const nos = ch.map(r => res.nos[r.it.key]);
@@ -16488,7 +16559,19 @@ function _yyAlertBlock() {
 // 請求アラートの行・見積り一覧の出力済の印
 function _yyTagFor(kaisha, it) {
   if (!YY_CONF[kaisha]) return '';
-  const o = _yyOutFor(kaisha, _yyKey(it));
+  let o = _yyOutFor(kaisha, _yyKey(it));
+  if (!o && it.chouseiId == null && !it.dekiYm && Object.keys(_yySt(kaisha).out).some(k => k.startsWith('M|'))) {
+    // 見積りの［CSV］で出したもの：その工事の見積りが全部出ていれば出力済
+    try {
+      const jb = (window._yyJobCache || {})[it.sKey];
+      const p = jb ? _baRakuParts({ tr: jb.tr, items: [jb] }, window._yyLinkedCache)[0] : null;
+      const cov = _yyCoveredByMt(kaisha, p);
+      if (cov) {
+        const sum = cov.reduce((s, c) => s + (c.amt || 0), 0);
+        o = { no: cov.map(c => c.no).join('・'), amt: sum, at: cov[0].at };
+      }
+    } catch (e) {}
+  }
   if (!o) return '';
   if ((o.amt || 0) !== (it.amount || 0)) return ` <span style="font-size:10px;color:#fff;background:#e53935;border-radius:4px;padding:0 5px;" title="弥生用CSVを出した後に金額が変わりました（出力時 ${formatMoney(o.amt || 0)}）。弥生で伝票を削除して出し直してください">📤${o.no} 金額変更</span>`;
   return ` <span style="font-size:10px;color:#2e7d32;border:1px solid #2e7d32;border-radius:4px;padding:0 5px;" title="弥生用CSV 出力済（${o.at ? o.at.slice(0, 10) : ''}）">📤${o.no}</span>`;
@@ -16554,6 +16637,15 @@ function renderBillingAlert() {
   }
   _updateBillingAlertBadge();
   _yyEnsureLoaded('ARK', renderBillingAlert); // 【2026-12-12-03】弥生用CSVの出力済の印（最初の1回だけ読む）
+  // 【2026-12-12-06】見積りの［CSV］で出したものを行の印に出すための準備（出力済に見積りの分があるときだけ）
+  window._yyJobCache = null; window._yyLinkedCache = null;
+  try {
+    if (Object.keys(YY_CONF).some(k => Object.keys(_yySt(k).out).some(x => x.startsWith('M|')))) {
+      window._yyLinkedCache = _mtLinkedIds();
+      window._yyJobCache = {};
+      Object.keys(YY_CONF).forEach(k => _yyCollect(k).forEach(it => { if (it.kind === 'job') window._yyJobCache[it.sKey] = it; }));
+    }
+  } catch (e) { window._yyJobCache = null; }
   const esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
   const escKey = k => String(k).replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/"/g,'&quot;');
   const daysTo = dl => Math.round((new Date(dl + 'T00:00:00') - new Date(r.today + 'T00:00:00')) / 86400000);
