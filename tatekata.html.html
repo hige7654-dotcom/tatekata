@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-12-07';
+const BUILD_VERSION = '2026-12-12-08';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -2389,6 +2389,10 @@ firebase.initializeApp({
         <div><label style="font-size:11px;color:var(--text-muted);">事業者登録番号（取引先の）</label><input type="text" id="t_sk_invoice" placeholder="T1234567890123" style="margin-top:3px;"></div>
         <div><label style="font-size:11px;color:var(--text-muted);">弥生コード（TWW）</label><input type="text" id="t_yayoiCode" style="margin-top:3px;"></div>
       </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
+        <div><label style="font-size:11px;color:var(--text-muted);">フリガナ（弥生用・半角カナ）</label><input type="text" id="t_yayoiKana" placeholder="例：ｷﾞｬﾗﾘｰﾊｳｽｶﾌﾞ" style="margin-top:3px;"></div>
+        <div style="font-size:10px;color:var(--text-muted);align-self:end;padding-bottom:6px;">弥生の得意先リストの読み込みで入ります。ひらがな・全角で入れても半角カナにして保存します</div>
+      </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:6px;">
         <div><label style="font-size:11px;color:var(--text-muted);">請求書の必着日</label><input type="text" id="t_sk_hikkaku" placeholder="例：25日必着" style="margin-top:3px;"></div>
         <div><label style="font-size:11px;color:var(--text-muted);">振込手数料</label>
@@ -2617,6 +2621,10 @@ firebase.initializeApp({
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
             <div><label style="font-size:11px;color:var(--text-muted);">事業者登録番号（取引先の）</label><input type="text" id="te_sk_invoice" placeholder="T1234567890123" style="margin-top:3px;"></div>
             <div><label style="font-size:11px;color:var(--text-muted);">弥生コード（TWW）</label><input type="text" id="te_yayoiCode" style="margin-top:3px;"></div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
+            <div><label style="font-size:11px;color:var(--text-muted);">フリガナ（弥生用・半角カナ）</label><input type="text" id="te_yayoiKana" placeholder="例：ｷﾞｬﾗﾘｰﾊｳｽｶﾌﾞ" style="margin-top:3px;"></div>
+            <div style="font-size:10px;color:var(--text-muted);align-self:end;padding-bottom:6px;">弥生の得意先リストの読み込みで入ります。ひらがな・全角で入れても半角カナにして保存します</div>
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:6px;">
             <div><label style="font-size:11px;color:var(--text-muted);">請求書の必着日</label><input type="text" id="te_sk_hikkaku" placeholder="例：25日必着" style="margin-top:3px;"></div>
@@ -19362,7 +19370,7 @@ function _fillSeikyusakiForm(t, px = 'te') {
   set(px + '_sk_name', k.name); set(px + '_sk_busho', k.busho); set(px + '_sk_tanto', k.tanto);
   set(px + '_sk_keisho', k.keisho || '御中'); set(px + '_sk_zip', k.zip); set(px + '_sk_addr1', k.addr1); set(px + '_sk_addr2', k.addr2);
   set(px + '_sk_mail', k.mail); set(px + '_sk_sub1', k.sub1); set(px + '_sk_sub2', k.sub2); set(px + '_sk_sub3', k.sub3);
-  set(px + '_sk_sofu', k.sofu || ''); set(px + '_sk_invoice', k.invoiceNo); set(px + '_yayoiCode', t.yayoiCode);
+  set(px + '_sk_sofu', k.sofu || ''); set(px + '_sk_invoice', k.invoiceNo); set(px + '_yayoiCode', t.yayoiCode); set(px + '_yayoiKana', t.yayoiKana); // 【2026-12-12-08】フリガナ
   set(px + '_sk_hikkaku', k.hikkaku); set(px + '_sk_fee', k.fee || ''); set(px + '_sk_kyosanRate', k.kyosanRate ?? ''); set(px + '_sk_kyosanNote', k.kyosanNote);
   const memoEl = document.getElementById(px + '_yayoiMemo');
   if (memoEl) { memoEl.textContent = t.yayoiMemo ? `📝 弥生メモ：${t.yayoiMemo}` : ''; memoEl.style.display = t.yayoiMemo ? 'block' : 'none'; }
@@ -19391,6 +19399,7 @@ function _readSeikyusakiForm(old, px = 'te') {
       kyosanRate: g(px + '_sk_kyosanRate') === '' ? null : (parseFloat(g(px + '_sk_kyosanRate')) || 0), kyosanNote: g(px + '_sk_kyosanNote'),
     },
     yayoiCode: g(px + '_yayoiCode'),
+    yayoiKana: _yyKanaHan(g(px + '_yayoiKana')), // 【2026-12-12-08】
     // 確認済み：チェックを新しく入れた日を記録。外したら消す。すでに確認済みならその日のまま
     checkedAt: checked ? (old.checkedAt || _baYmd(new Date())) : '',
     recheckNote: checked && !old.checkedAt ? '' : (old.recheckNote || ''),
@@ -19774,6 +19783,16 @@ function _yyRowToggle(i, on) {
   document.querySelectorAll('#yayoiImportModal .yy-f').forEach(cb => { if (cb.dataset.i === String(i)) cb.checked = on; });
 }
 function closeYayoiModal() { const ov = document.getElementById('yayoiImportModal'); if (ov) ov.classList.remove('open'); }
+// 【2026-12-12-08】フリガナを弥生と同じ半角カナに（ひらがな→カタカナ→半角、全角英数・記号も半角）
+function _yyKanaHan(v) {
+  const s = String(v || '').trim();
+  if (!s) return '';
+  try { return Encoding.toHankakuCase(Encoding.toHankanaCase(Encoding.toKatakanaCase(s))).replace(/　/g, ' '); } catch (e) { return s; }
+}
+// 【2026-12-12-08】取引先の住所（上の欄）が空なら、弥生の住所（住所1＋住所2）を入れる。入っている住所は変えない（本社と請求先が違う取引先があるため）
+function _yyFillAddress(t, y) {
+  if (t && !String(t.address || '').trim()) { const a = [y.addr1, y.addr2].filter(Boolean).join(' ').trim(); if (a) t.address = a; }
+}
 function _yayoiApplyOne(t, y, diff) {
   if (!diff.length) return false;
   const k = { ...(t.seikyusaki || {}) };
@@ -19820,6 +19839,7 @@ function applyYayoiImport() {
     it.t.yayoiBase = _yayoiVals(it.y); based++;
     if (it.y.kana) it.t.yayoiKana = it.y.kana; // 【2026-12-12-07】フリガナと弥生の名称を覚える（画面の変更点には出さない）
     it.t.yayoiName = it.y.name;
+    _yyFillAddress(it.t, it.y); // 【2026-12-12-08】
   });
   document.querySelectorAll('#yayoiImportModal .yy-pick').forEach(sel => {
     if (!sel.value) return;
@@ -19830,6 +19850,7 @@ function applyYayoiImport() {
     t.yayoiBase = _yayoiVals(it.y); based++;
     if (it.y.kana) t.yayoiKana = it.y.kana; // 【2026-12-12-07】
     t.yayoiName = it.y.name;
+    _yyFillAddress(t, it.y); // 【2026-12-12-08】
   });
   if (n || based) saveTorihiki();
   closeYayoiModal();
@@ -19850,11 +19871,12 @@ function applyYayoiBaseOnly() {
     if (t) targets.push([t, it.y]);
   });
   if (!targets.length) { showToast('記録する取引先がありません'); return; }
-  if (!confirm(`TSASの値は変えずに、このファイル（${st.fileName}）の弥生の値を ${targets.length}件の取引先の「前回の弥生の値」として記録します。\n\n前回TSASに読み込んだファイルと同じものを使ってください（新しいファイルで記録すると、弥生の変更が反映の対象に出なくなります）。\n\n記録しますか？`)) return;
+  if (!confirm(`TSASの値は変えずに、このファイル（${st.fileName}）の弥生の値を ${targets.length}件の取引先の「前回の弥生の値」として記録します（フリガナ・弥生の名称も記録。弥生コード・取引先の住所が空欄の取引先だけ、弥生の値を入れます）。\n\n前回TSASに読み込んだファイルと同じものを使ってください（新しいファイルで記録すると、弥生の変更が反映の対象に出なくなります）。\n\n記録しますか？`)) return;
   targets.forEach(([t, y]) => {
     t.yayoiBase = _yayoiVals(y);
     if (y.kana) t.yayoiKana = y.kana; // 【2026-12-12-07】
     t.yayoiName = y.name;
+    _yyFillAddress(t, y); // 【2026-12-12-08】
     if (!t.yayoiCode) t.yayoiCode = y.code;
   });
   saveTorihiki();
