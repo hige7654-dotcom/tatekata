@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-12-08';
+const BUILD_VERSION = '2026-12-12-09';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -16255,7 +16255,7 @@ function _yyFileName(k, ch, nos, prac) {
 //   TSASの取引先が元（TWWの弥生 → TSAS → ARKの弥生）。直すのはTSASで。弥生では［全て上書き］で取り込み直せる（売掛残高はそのまま）
 //   ・対象：弥生コードのある取引先（自社あて selfCode は除く）。同じコードの取引先が複数（住友林業HEの群馬・栃木＝北関東など）は1件にまとめ、名前は弥生の名称（印を外す）
 //   ・名前：TSASの名前（「請」「m」などの印は付けない）。略称：名前を24バイトまで。フリガナ：弥生の得意先リストの読み込みで覚えた値（t.yayoiKana）
-//   ・締グループ：前金＝99、月末＝31、N日締め＝N（2桁）。回収サイクル＝payRule.months＋1（翌月＝2）、回収日＝payRule.day（0＝31）
+//   ・締グループ：全額前金＝99（半金前金はふつうの締め日）、月末＝31、N日締め＝N（2桁）。回収サイクル＝payRule.months＋1（翌月＝2）、回収日＝payRule.day（0＝31）
 //   ・税転嫁 7・金額端数 3・税端数 3・担当者 555・回収方法 201（振込 口座1）・手数料 当方負担・出力方法 郵送の取引先は印刷、ほかはPDF送信
 //   ・指定売上伝票・指定請求書は空欄（ONEの様式番号はARKの弥生に無いため。弥生の既定の書式を使う）
 function _yySjisLen(s) { return [...String(s)].reduce((n, ch) => n + (/^[\x00-\x7f\uff61-\uff9f]$/.test(ch) ? 1 : 2), 0); }
@@ -16283,7 +16283,9 @@ function exportYayoiTokuisakiCsv(k) {
     const kana = _yySjisFix(t.yayoiKana || '');
     if (!kana) warn.push(`${name}（フリガナなし）`);
     let shime = '';
-    if (t.zenkin) shime = '99';
+    // 【2026-12-12-09】半金前金（前金メモに「半金」または弥生の名前に「hm」）はふつうの締め日。全額前金だけ99（TWWの弥生と同じ）
+    const hankin = t.zenkin && (/半金/.test(t.zenkinNote || '') || /hm/i.test(t.yayoiName || ''));
+    if (t.zenkin && !hankin) shime = '99';
     else if (t.shimete === '月末締め') shime = '31';
     else { const mm = String(t.shimete || '').match(/^(\d+)日締め$/); if (mm) shime = String(parseInt(mm[1])).padStart(2, '0'); }
     if (!shime) { bad.push(`${name}（締め日が未設定）`); return; }
@@ -16291,7 +16293,8 @@ function exportYayoiTokuisakiCsv(k) {
     let cycle = '2', day = '31';
     if (pr.mode === 'month' && pr.months != null) { cycle = String(Math.min(7, (parseInt(pr.months) || 0) + 1)); day = String(parseInt(pr.day) ? parseInt(pr.day) : 31); }
     else if (!t.zenkin) warn.push(`${name}（支払サイトが「月」ではないので翌月末で出しました）`);
-    const yoshin = t.yoshin === 'unlimited' ? '9999999999' : String(parseInt(String(t.yoshin || '').replace(/[,円\s]/g, '')) || 0);
+    // 【2026-12-12-09】無制限は0（TWWの本社経理の弥生と同じ。弥生の与信限度額0＝限度なし）
+    const yoshin = t.yoshin === 'unlimited' ? '0' : String(parseInt(String(t.yoshin || '').replace(/[,円\s]/g, '')) || 0);
     const mails = [k2.sub1, k2.sub2, k2.sub3].map(x => String(x || '').trim()).filter(x => x.includes('@'));
     const addr1 = k2.addr1 || (k2.same !== false ? t.address : '') || '';
     const sendGroups = Array(6).fill(0).flatMap(() => ['0', '', '', '', '', '']);
