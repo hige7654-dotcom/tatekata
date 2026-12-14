@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-12-09';
+const BUILD_VERSION = '2026-12-12-10';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -16256,11 +16256,16 @@ function _yyFileName(k, ch, nos, prac) {
 //   ・対象：弥生コードのある取引先（自社あて selfCode は除く）。同じコードの取引先が複数（住友林業HEの群馬・栃木＝北関東など）は1件にまとめ、名前は弥生の名称（印を外す）
 //   ・名前：TSASの名前（「請」「m」などの印は付けない）。略称：名前を24バイトまで。フリガナ：弥生の得意先リストの読み込みで覚えた値（t.yayoiKana）
 //   ・締グループ：全額前金＝99（半金前金はふつうの締め日）、月末＝31、N日締め＝N（2桁）。回収サイクル＝payRule.months＋1（翌月＝2）、回収日＝payRule.day（0＝31）
-//   ・税転嫁 7・金額端数 3・税端数 3・担当者 555・回収方法 201（振込 口座1）・手数料 当方負担・出力方法 郵送の取引先は印刷、ほかはPDF送信
+//   ・税転嫁 7・金額端数 3・税端数 3・担当者 555・回収方法 201（振込 口座1）・手数料 当方負担
+//   ・【2026-12-12-10】分類1＝送付方法（1 郵送・2 メール・3 BillOne・4 専用請求。専用請求書の取引先は送付方法に関係なく4。未設定は空欄）
+//     ※ARKの弥生に分類1（1〜4）を先に登録しておくこと（無いと「分類1は存在しません」で取り込めない）
+//   ・【2026-12-12-10】出力方法：専用請求書でなく、送付方法がメール添付でメールアドレスがある取引先だけPDF送信（2）。ほかは印刷（1）
 //   ・指定売上伝票・指定請求書は空欄（ONEの様式番号はARKの弥生に無いため。弥生の既定の書式を使う）
 function _yySjisLen(s) { return [...String(s)].reduce((n, ch) => n + (/^[\x00-\x7f\uff61-\uff9f]$/.test(ch) ? 1 : 2), 0); }
 function _yySjisCut(s, max) { let out = '', n = 0; for (const ch of String(s)) { const w = _yySjisLen(ch); if (n + w > max) break; out += ch; n += w; } return out; }
 function _yyCleanYayoiName(v) { return String(v || '').replace(/^[\s　]*[×★☆]+/, '').replace(/[\s　]+(請|hm|m)[\s　]*$/i, '').replace(/[\s　]+$/, '').trim(); }
+// 【2026-12-12-10】分類1のコード（ARKの弥生の分類1に同じコードで登録する）
+const YY_BUNRUI_SOFU = { yuso: '1', mail: '2', billone: '3', senyo: '4' };
 function exportYayoiTokuisakiCsv(k) {
   const conf = YY_CONF[k] || {};
   const groups = new Map();
@@ -16298,11 +16303,16 @@ function exportYayoiTokuisakiCsv(k) {
     const mails = [k2.sub1, k2.sub2, k2.sub3].map(x => String(x || '').trim()).filter(x => x.includes('@'));
     const addr1 = k2.addr1 || (k2.same !== false ? t.address : '') || '';
     const sendGroups = Array(6).fill(0).flatMap(() => ['0', '', '', '', '', '']);
+    // 【2026-12-12-10】分類1（送付方法）と出力方法
+    const senyo = ts.some(x => x.senyoSeikyu);
+    const bunrui1 = senyo ? YY_BUNRUI_SOFU.senyo : (YY_BUNRUI_SOFU[k2.sofu] || '');
+    if (!bunrui1) warn.push(`${name}（送付方法が未設定なので分類1は空欄）`);
+    const outPdf = !senyo && k2.sofu === 'mail' && String(k2.mail || '').includes('@');
     rows.push([
       code, name, kana, _yySjisCut(name, 24), k2.zip || '', _yySjisFix(addr1), _yySjisFix(k2.addr2 || ''), _yySjisFix(k2.busho || ''), '', _yySjisFix(k2.tanto || ''), k2.keisho || '御中',
-      t.tel || '', t.fax || '', '', '', '', '', '', '', '', '', '1', '1', '1', '100.0', code, shime, YY_ZEI_TENKA, '201', cycle, day, '1', '',
+      t.tel || '', t.fax || '', bunrui1, '', '', '', '', '', '', '', '1', '1', '1', '100.0', code, shime, YY_ZEI_TENKA, '201', cycle, day, '1', '',
       yoshin, YY_KIN_HASU, YY_ZEI_HASU, YY_TANTO, _yySjisCut(_yySjisFix(t.yayoiMemo || ''), 184), k2.mail || '', '', '1', '',
-      k2.sofu === 'yuso' ? '1' : '2', mails[0] || '', mails[1] || '', mails[2] || '', '', '', ...sendGroups,
+      outPdf ? '2' : '1', mails[0] || '', mails[1] || '', mails[2] || '', '', '', ...sendGroups,
     ]);
   });
   if (!rows.length) { alert('出力できる取引先がありません'); return; }
@@ -19840,7 +19850,7 @@ function applyYayoiImport() {
     if (keys && _yayoiApplyOne(it.t, it.y, it.diff.filter(d => keys.has(d.key)))) n++;
     // 反映しなかった項目も含め、今回の弥生の値を「前回の弥生の値」として記録（次回、同じ値なら出さない）
     it.t.yayoiBase = _yayoiVals(it.y); based++;
-    if (it.y.kana) it.t.yayoiKana = it.y.kana; // 【2026-12-12-07】フリガナと弥生の名称を覚える（画面の変更点には出さない）
+    if (it.y.kana && !it.t.yayoiKana) it.t.yayoiKana = it.y.kana; // 【2026-12-12-07】フリガナと弥生の名称を覚える（画面の変更点には出さない）【2026-12-12-10】フリガナが入っていれば上書きしない（TWWの印入りに戻さない）
     it.t.yayoiName = it.y.name;
     _yyFillAddress(it.t, it.y); // 【2026-12-12-08】
   });
@@ -19851,7 +19861,7 @@ function applyYayoiImport() {
     if (!t) return;
     if (_yayoiApplyOne(t, it.y, _yayoiDiff(t, it.y))) n++;
     t.yayoiBase = _yayoiVals(it.y); based++;
-    if (it.y.kana) t.yayoiKana = it.y.kana; // 【2026-12-12-07】
+    if (it.y.kana && !t.yayoiKana) t.yayoiKana = it.y.kana; // 【2026-12-12-07】【2026-12-12-10】入っていれば上書きしない
     t.yayoiName = it.y.name;
     _yyFillAddress(t, it.y); // 【2026-12-12-08】
   });
@@ -19877,7 +19887,7 @@ function applyYayoiBaseOnly() {
   if (!confirm(`TSASの値は変えずに、このファイル（${st.fileName}）の弥生の値を ${targets.length}件の取引先の「前回の弥生の値」として記録します（フリガナ・弥生の名称も記録。弥生コード・取引先の住所が空欄の取引先だけ、弥生の値を入れます）。\n\n前回TSASに読み込んだファイルと同じものを使ってください（新しいファイルで記録すると、弥生の変更が反映の対象に出なくなります）。\n\n記録しますか？`)) return;
   targets.forEach(([t, y]) => {
     t.yayoiBase = _yayoiVals(y);
-    if (y.kana) t.yayoiKana = y.kana; // 【2026-12-12-07】
+    if (y.kana && !t.yayoiKana) t.yayoiKana = y.kana; // 【2026-12-12-07】【2026-12-12-10】入っていれば上書きしない
     t.yayoiName = y.name;
     _yyFillAddress(t, y); // 【2026-12-12-08】
     if (!t.yayoiCode) t.yayoiCode = y.code;
