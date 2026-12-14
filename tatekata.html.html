@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-14-03';
+const BUILD_VERSION = '2026-12-14-04';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -16261,12 +16261,15 @@ function _yyFileName(k, ch, nos, prac) {
 //   ・【2026-12-12-10】分類1＝送付方法（1 郵送・2 メール・3 BillOne・4 専用請求。専用請求書の取引先は送付方法に関係なく4。未設定は空欄）
 //     ※ARKの弥生に分類1（1〜4）を先に登録しておくこと（無いと「分類1は存在しません」で取り込めない）
 //   ・【2026-12-12-10】出力方法：専用請求書でなく、送付方法がメール添付でメールアドレスがある取引先だけPDF送信（2）。ほかは印刷（1）
-//   ・指定売上伝票・指定請求書は空欄（ONEの様式番号はARKの弥生に無いため。弥生の既定の書式を使う）
+//   ・指定売上伝票は空欄。【2026-12-14-04】指定請求書＝YY_SEIKYU_SHOSHIKI（ARKの本番の弥生の「弥生 334402 請求明細書（罫線あり）」の番号）。
+//     空欄だと弥生では「発行なし」になり、［請求書発行］で集計しても出てこない（2026-12-14 本番で確認）
 function _yySjisLen(s) { return [...String(s)].reduce((n, ch) => n + (/^[\x00-\x7f\uff61-\uff9f]$/.test(ch) ? 1 : 2), 0); }
 function _yySjisCut(s, max) { let out = '', n = 0; for (const ch of String(s)) { const w = _yySjisLen(ch); if (n + w > max) break; out += ch; n += w; } return out; }
 function _yyCleanYayoiName(v) { return String(v || '').replace(/^[\s　]*[×★☆]+/, '').replace(/[\s　]+(請|hm|m)[\s　]*$/i, '').replace(/[\s　]+$/, '').trim(); }
 // 【2026-12-12-10】分類1のコード（ARKの弥生の分類1に同じコードで登録する）
 const YY_BUNRUI_SOFU = { yuso: '1', mail: '2', billone: '3', senyo: '4' };
+// 【2026-12-14-04】指定請求書の番号（本番「株式会社ARKWORKS」で GALLERY HOUSE に「弥生 334402 請求明細書（罫線あり）」を指定して得意先台帳を書き出したら 40000000）
+const YY_SEIKYU_SHOSHIKI = '40000000';
 function exportYayoiTokuisakiCsv(k) {
   const conf = YY_CONF[k] || {};
   const groups = new Map();
@@ -16311,7 +16314,7 @@ function exportYayoiTokuisakiCsv(k) {
     const outPdf = !senyo && k2.sofu === 'mail' && String(k2.mail || '').includes('@');
     rows.push([
       code, name, kana, _yySjisCut(name, 24), k2.zip || '', _yySjisFix(addr1), _yySjisFix(k2.addr2 || ''), _yySjisFix(k2.busho || ''), '', _yySjisFix(k2.tanto || ''), k2.keisho || '御中',
-      t.tel || '', t.fax || '', bunrui1, '', '', '', '', '', '', '', '1', '1', '1', '100.0', code, shime, YY_ZEI_TENKA, '201', cycle, day, '1', '',
+      t.tel || '', t.fax || '', bunrui1, '', '', '', '', '', '', YY_SEIKYU_SHOSHIKI, '1', '1', '1', '100.0', code, shime, YY_ZEI_TENKA, '201', cycle, day, '1', '',
       yoshin, YY_KIN_HASU, YY_ZEI_HASU, YY_TANTO, _yySjisCut(_yySjisFix(t.yayoiMemo || ''), 184), k2.mail || '', '', '1', '',
       outPdf ? '2' : '1', mails[0] || '', mails[1] || '', mails[2] || '', '', '', ...sendGroups,
     ]);
