@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-12-10';
+const BUILD_VERSION = '2026-12-14-03';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -1454,7 +1454,7 @@ firebase.initializeApp({
   <div id="kyPanel-kobetsu" style="display:none;">
     <div class="section-title">📄 個別契約書（工事請負基本契約書に基づく個別注文）</div>
     <div class="card" style="border-left:4px solid #7e57c2;">
-      <div style="font-size:12px;color:var(--text-muted);margin-bottom:10px;">TWWと大貫工務店（ARK）の間で工事の一部を発注し合う際の、個別契約書（注文書兼注文請書）を作成・管理します。<strong style="color:#7e57c2;">対外的な見積り・受注とは無関係の、社内間取引専用の機能です。</strong>発注書として送付済みの契約は内容がロックされ、誤って書き換わらないようになっています。</div>
+      <div style="font-size:12px;color:var(--text-muted);margin-bottom:10px;">TWWとARK（株式会社ARKWORKS）の間で工事の一部を発注し合う際の、個別契約書（注文書兼注文請書）を作成・管理します。<strong style="color:#7e57c2;">対外的な見積り・受注とは無関係の、社内間取引専用の機能です。</strong>発注書として送付済みの契約は内容がロックされ、誤って書き換わらないようになっています。</div>
       <button class="btn btn-primary btn-full" style="background:#7e57c2;color:#fff;" onclick="openKobetsuModal()">＋ 新規個別契約書を作成</button>
     </div>
 
@@ -1462,8 +1462,8 @@ firebase.initializeApp({
     <div class="card">
       <div style="display:flex;gap:4px;margin-bottom:10px;background:var(--surface2);border-radius:8px;padding:4px;">
         <button id="kbOrderDirTab-ALL" class="btn btn-primary" style="flex:1;padding:7px;font-size:12px;" onclick="switchKobetsuDirection('ALL')">すべて</button>
-        <button id="kbOrderDirTab-TWW" class="btn btn-secondary" style="flex:1;padding:7px;font-size:12px;" onclick="switchKobetsuDirection('TWW')">🔵 TWW→大貫工務店</button>
-        <button id="kbOrderDirTab-ARK" class="btn btn-secondary" style="flex:1;padding:7px;font-size:12px;" onclick="switchKobetsuDirection('ARK')">🟢 大貫工務店→TWW</button>
+        <button id="kbOrderDirTab-TWW" class="btn btn-secondary" style="flex:1;padding:7px;font-size:12px;" onclick="switchKobetsuDirection('TWW')">🔵 TWW→ARK</button>
+        <button id="kbOrderDirTab-ARK" class="btn btn-secondary" style="flex:1;padding:7px;font-size:12px;" onclick="switchKobetsuDirection('ARK')">🟢 ARK→TWW</button>
       </div>
       <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
         <label style="font-size:12px;color:var(--text-muted);">表示：注文日</label>
@@ -12707,7 +12707,7 @@ function printRekkaaLedger(kaisha) {
 // ================================================================
 // ===== 個別契約書（TWW⇔ARK 工事請負基本契約書に基づく個別注文） =====
 // ================================================================
-// 発注方向は kaisha フィールドで表す：'TWW' なら甲=TWW/乙=ARK（大貫工務店）、'ARK' ならその逆。
+// 発注方向は kaisha フィールドで表す：'TWW' なら甲=TWW/乙=ARK（株式会社ARKWORKS。2026-11-17に大貫工務店から商号変更）、'ARK' ならその逆。
 // KAISHA_META の TWW/ARK をそのまま使い、乙側は _kbOtherKaisha() で取得する。
 
 function _kbOtherKaisha(k) { return k === 'ARK' ? 'TWW' : 'ARK'; }
@@ -12743,8 +12743,8 @@ function openKobetsuModal(orderId) {
         <label style="font-size:11px;color:var(--text-muted);">発注方向（甲＝発注者）</label>
         <div style="display:flex;gap:6px;margin-top:4px;">
           <input type="hidden" id="kbo_kaisha" value="${prefill.kaisha}">
-          <button type="button" ${disabledAttr} onclick="_kboSwitchKaisha('TWW')" id="kbo_kaishaBtn_TWW" style="flex:1;padding:8px;font-size:12px;font-weight:700;border-radius:6px;cursor:pointer;border:1.5px solid ${KAISHA_META.TWW.color};background:${prefill.kaisha==='TWW'?KAISHA_META.TWW.color:'transparent'};color:${prefill.kaisha==='TWW'?'#000':KAISHA_META.TWW.color};">TWW → 大貫工務店</button>
-          <button type="button" ${disabledAttr} onclick="_kboSwitchKaisha('ARK')" id="kbo_kaishaBtn_ARK" style="flex:1;padding:8px;font-size:12px;font-weight:700;border-radius:6px;cursor:pointer;border:1.5px solid ${KAISHA_META.ARK.color};background:${prefill.kaisha==='ARK'?KAISHA_META.ARK.color:'transparent'};color:${prefill.kaisha==='ARK'?'#000':KAISHA_META.ARK.color};">大貫工務店 → TWW</button>
+          <button type="button" ${disabledAttr} onclick="_kboSwitchKaisha('TWW')" id="kbo_kaishaBtn_TWW" style="flex:1;padding:8px;font-size:12px;font-weight:700;border-radius:6px;cursor:pointer;border:1.5px solid ${KAISHA_META.TWW.color};background:${prefill.kaisha==='TWW'?KAISHA_META.TWW.color:'transparent'};color:${prefill.kaisha==='TWW'?'#000':KAISHA_META.TWW.color};">TWW → ARK</button>
+          <button type="button" ${disabledAttr} onclick="_kboSwitchKaisha('ARK')" id="kbo_kaishaBtn_ARK" style="flex:1;padding:8px;font-size:12px;font-weight:700;border-radius:6px;cursor:pointer;border:1.5px solid ${KAISHA_META.ARK.color};background:${prefill.kaisha==='ARK'?KAISHA_META.ARK.color:'transparent'};color:${prefill.kaisha==='ARK'?'#000':KAISHA_META.ARK.color};">ARK → TWW</button>
         </div>
       </div>
 
@@ -12934,7 +12934,7 @@ function toggleKobetsuLock(orderId) {
   showToast(o.locked ? '🔒 ロックしました' : '🔓 ロックを解除しました');
 }
 
-// TWW→大貫工務店 / 大貫工務店→TWW / すべて 切替
+// TWW→ARK / ARK→TWW / すべて 切替（【2026-12-14-02】表記を大貫工務店からARKに）
 window._kbOrderDir = 'ALL';
 function switchKobetsuDirection(dir) {
   window._kbOrderDir = dir;
@@ -16059,13 +16059,14 @@ function _baRakuParts(card, linkedIds) {
 // ・読み取り：請求アラート・見積り一覧を最初に開いたとき1回、CSVの画面を開いたとき1回、出力・印を外すとき1回（起動時の読み込みは増やさない）
 // ・締め（dl）が切り替え日より前の売上（2027年2月の締めまで＝テクノONEが弥生に入れる分）は出さない。練習用は出せる（印を付けない・仮番号）
 const YY_CONF = {
-  ARK: { from: '2027-03-01', label: 'ARK', before: 'テクノONEが弥生に入れる分', selfCode: '00000000102321',
-    note: '2027/03/01以降の締めの売上から（それより前はテクノONE）' }, // 締め（dl）がこの日以降の売上から自社の弥生
   // 【2026-12-12-07】TWW（本社経理の弥生27向け）。今は経理へは送っていない（経理は見積書PDFで手入力）。
   //   経理へCSVを送り始めるときは、その締めの日付を from に入れる（それより前の売上はCSVに出なくなる＝手入力分との二重を防ぐ）
   //   selfCode：自社あての取引先（TWWの取引先「テクノウッドワークス株式会社」＝社内の工事）は出さない
   TWW: { from: '2026-08-01', label: 'TWW', before: '本社経理が手入力する分', selfCode: '99999000000001',
     note: '今は本社経理へは送っていません（経理は見積書PDFで手入力）。試すときは「🧪 練習用に出す」で' },
+  // 【2026-12-14-01】並び順はTWW→ARK（ほかの画面と同じ。請求アラートの［弥生用CSV］の枠もこの順に出る）
+  ARK: { from: '2027-03-01', label: 'ARK', before: 'テクノONEが弥生に入れる分', selfCode: '00000000102321',
+    note: '2027/03/01以降の締めの売上から（それより前はテクノONE）' }, // 締め（dl）がこの日以降の売上から自社の弥生
 };
 const YY_FIRST_NO = 90000001, YY_PRAC_FIRST_NO = 99000001;
 const YY_SHOHIN = '555ta', YY_TANTO = '555';
@@ -25095,7 +25096,7 @@ function collectMtItems(type) {
 // 会社（TWW/ARK）ごとの帳票表示情報
 const KAISHA_META = {
   TWW: { label: '🔵 TWW', color: '#4fc3f7', accent: '#1565c0', defaultName: 'テクノウッドワークス株式会社', shortName: 'テクノウッドワークス㈱' },
-  ARK: { label: '🟢 ARK', color: '#66bb6a', accent: '#2e7d32', defaultName: 'アークワークス株式会社', shortName: 'アークワークス㈱' },
+  ARK: { label: '🟢 ARK', color: '#66bb6a', accent: '#2e7d32', defaultName: '株式会社ARKWORKS', shortName: '㈱ARKWORKS' }, // 【2026-12-14-03】正式な商号（ローマ字・前株）に。会社情報が空のときの初期値と、個別契約書の一覧の発注方向に使う
 };
 
 // --- 会社情報・振込先 設定モーダル ---
@@ -26060,7 +26061,7 @@ const MANUAL_DATA = {
       </ul>
     </div>
     <div class="manual-card"><h3>📄 個別契約書（TWW⇔ARK 工事請負基本契約書）</h3>
-      <p>TWWとARK（大貫工務店）間で、躯体工事などの一部を発注し合う際の「注文書兼注文請書」を作成・管理します。対外的な見積り・受注とは無関係の、社内間取引専用の機能です。</p>
+      <p>TWWとARK（株式会社ARKWORKS）間で、躯体工事などの一部を発注し合う際の「注文書兼注文請書」を作成・管理します。対外的な見積り・受注とは無関係の、社内間取引専用の機能です。</p>
       <div class="manual-step"><div class="manual-step-num">1</div><div class="manual-step-body">「＋新規個別契約書を作成」→ 発注方向（TWW→ARK／ARK→TWW）を選択</div></div>
       <div class="manual-step"><div class="manual-step-num">2</div><div class="manual-step-body">工事名称・場所・内容・工期・請負代金額などを入力して保存</div></div>
       <div class="manual-step"><div class="manual-step-num">3</div><div class="manual-step-body">「🖨️ 契約書」で注文書兼注文請書を印刷・PDF化</div></div>
