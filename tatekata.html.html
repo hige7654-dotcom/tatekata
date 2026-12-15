@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-15-06';
+const BUILD_VERSION = '2026-12-15-10';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -17175,6 +17175,18 @@ function _nySplit(code, X, T) {
         if (!best || sc < best.sc) best = { sc, ok, kyo, fee, est: Math.round(e) };
       });
     });
+    if (best && best.ok) return { ok: true, kyo: best.kyo, fee: best.fee, est: best.est, why: '' };
+    // 【2026-12-15-08】目安の端数の処理で合わないとき：「手数料がいつもの額（NY_FEES）→ 残りが協賛金」で、協賛金が目安に近いものを探す
+    //   （棟匠のように協賛金が目安と数円ずれる取引先：211,200 → 目安4,646、実際 4,644＋手数料495）。先に試すとアガ（税込0.3％の百円未満切り捨て）が税抜の目安に寄るので後にする
+    let fb = null;
+    ests.forEach(e => {
+      NY_FEES.forEach(fee => {
+        const kyo = d - fee; if (kyo < 0) return;
+        const sc = Math.abs(kyo - e);
+        if (sc <= Math.max(10, e * 0.01) && (!fb || sc < fb.sc)) fb = { sc, kyo, fee, est: Math.round(e) };
+      });
+    });
+    if (fb) return { ok: true, kyo: fb.kyo, fee: fb.fee, est: fb.est, why: '' };
     return best ? { ok: best.ok, kyo: best.kyo, fee: best.fee, est: best.est, why: best.ok ? '' : '協賛金・手数料を確認' } : null;
   }
   if (d <= 1000) return { ok: NY_FEES.includes(d), kyo: 0, fee: d, why: NY_FEES.includes(d) ? '' : '差が手数料の額らしくない（協賛金？）' };
@@ -17283,7 +17295,39 @@ function nyOpenEdit(i) {
   };
   renderNyukin();
 }
-function nyEdCode(v) { const ed = _ny.ed; ed.code = v; ed.sel = new Set(); ed.addMeigi = !!(v && !(_nyMeigi()[_ny.rows[ed.i].b.meigi] || []).includes(v) && !(_ny.rows[ed.i].codes || []).length); renderNyukin(); }
+// 【2026-12-15-07】得意先を選びやすく：振込名義のカナ・金額から候補を出す、文字で絞る、会社の種類を除いた名前の順
+// カナを比べられる形に：NFKC（半角カナ→全角）、小さい字→大きい字、長音・ハイフン・記号・空白を消す
+function _nyKana(s) {
+  return String(s || '').normalize('NFKC').replace(/[\u3041-\u3096]/g, ch => String.fromCharCode(ch.charCodeAt(0) + 0x60))
+    .replace(/[ァィゥェォッャュョヮ]/g, ch => 'アイウエオツヤユヨワ'['ァィゥェォッャュョヮ'.indexOf(ch)])
+    .replace(/[ー\-－‐−.．・()（）\s\u3000]/g, '');
+}
+// 振込名義の会社の種類（カ) (カ ユ) .カ など）を除く
+function _nyMeigiCore(m) { return _nyKana(String(m || '').replace(/^\(?[カユ]\)|^[カユ]\.|\.[カユ]$|\([カユ]\)?$/g, '')); }
+// 弥生のフリガナの末尾の会社の種類（ｶﾌﾞ・ﾕｳ など）を除く
+function _nyKanaCore(k) { return _nyKana(k).replace(/(カブ|ユウ|ゴウ|ザイ|シヤ)$/, ''); }
+function _nyNameSortKey(n) { return String(n || '').replace(/株式会社|有限会社|合同会社|[（(]\s*[株有]\s*[)）]|㈱|㈲/g, '').replace(/[\s\u3000]/g, ''); }
+function _nyCodeKana(code) { const t = _nyTorihiki(code); return t ? (t.yayoiKana || '') : ''; }
+function nyEdCode(v) {
+  const ed = _ny.ed; const r = _ny.rows[ed.i];
+  ed.code = v; ed.sel = new Set(); ed.addMeigi = !!(v && !(_nyMeigi()[r.b.meigi] || []).includes(v) && !(r.codes || []).length);
+  // 金額が合う請求があれば、請求・協賛金・手数料も入れておく
+  const list = ((_ny._cap && _ny._cap.open) || {})[v] || [];
+  const f = v ? _nyFind(v, list, r.b.amount - (ed.other || 0)) : null;
+  if (f && f.sp && f.sp.ok) { f.idx.forEach(i => ed.sel.add(list[i].ym)); ed.kyo = f.sp.kyo; ed.fee = f.sp.fee; }
+  renderNyukin();
+}
+function nyEdFilter(q) { _ny.ed.q = q; const el = document.getElementById('nyEdSel'); if (el) el.innerHTML = _nyEdOptions(); }
+function _nyEdOptions() {
+  const ed = _ny.ed; const d = _ny._edCodes || { cands: [], rest: [] };
+  const q = _nyKana(ed.q || ''); const qn = String(ed.q || '').normalize('NFKC').replace(/[\s\u3000]/g, '');
+  const hit = c => !q || _nyKana(_nyNameOf(c)).includes(q) || _nyKanaCore(_nyCodeKana(c)).includes(q) || c.includes(qn) || String(_nyNameOf(c)).normalize('NFKC').includes(qn);
+  const opt = (c, why) => `<option value="${c}" ${c === ed.code ? 'selected' : ''}>${why ? '★ ' : ''}${_nyEsc(_nyNameOf(c))}（${c}）${why ? '　← ' + why : ''}</option>`;
+  const cs = d.cands.filter(x => hit(x.c)); const rs = d.rest.filter(hit);
+  return (cs.length ? `<optgroup label="候補">${cs.map(x => opt(x.c, x.why)).join('')}</optgroup>` : '')
+    + (rs.length ? `<optgroup label="${q ? '文字で見つかった得意先' : 'ほかの得意先（名前の順）'}">${rs.map(c => opt(c, '')).join('')}</optgroup>` : '')
+    + (!cs.length && !rs.length ? '<option value="" disabled>見つかりません</option>' : '');
+}
 function nyEdSel(ym, on) { on ? _ny.ed.sel.add(ym) : _ny.ed.sel.delete(ym); _nyEdCalc(); }
 function nyEdNum(k, v) { _ny.ed[k] = parseInt(String(v).replace(/[^\d-]/g, ''), 10) || 0; _nyEdCalc(); }
 function nyEdNone(on) { _ny.ed.none = on; renderNyukin(); }
@@ -17324,9 +17368,15 @@ function _nyEditor(r, cap) {
   if (open) Object.keys(open).forEach(c => { if (open[c].length) codes.add(c); });
   Object.values(_ny.zan).forEach(z => Object.keys(z).forEach(c => codes.add(c)));
   (typeof torihikiData !== 'undefined' ? torihikiData : []).forEach(t => { const c = String(t.yayoiCode || '').trim(); if (/^\d{14}$/.test(c)) codes.add(c); });
-  const first = (r.codes || []);
-  const opt = c => `<option value="${c}" ${c === ed.code ? 'selected' : ''}>${_nyEsc(_nyNameOf(c))}（${c}）</option>`;
-  const rest = [...codes].filter(c => !first.includes(c)).sort((a, b) => _nyNameOf(a).localeCompare(_nyNameOf(b), 'ja'));
+  // 候補：この名義の得意先 → 金額が合う（まだ入金の無い請求とぴったり）→ 名義のカナがフリガナと似ている
+  const why = {}; const add = (c, w) => { (why[c] = why[c] || []).push(w); };
+  (r.codes || []).forEach(c => add(c, 'この名義の得意先'));
+  if (open) Object.keys(open).forEach(c => { const f = open[c].length ? _nyFind(c, open[c], r.b.amount) : null; if (f && f.sp && f.sp.ok) add(c, '金額が合う'); });
+  const mc = _nyMeigiCore(r.b.meigi);
+  if (mc.length >= 3) codes.forEach(c => { const k = _nyKanaCore(_nyCodeKana(c)); if (k.length >= 3 && (k.startsWith(mc) || mc.startsWith(k))) add(c, '名義のカナが似ている'); });
+  const cands = Object.keys(why).map(c => ({ c, why: why[c].join('・'), n: why[c].length + (why[c].includes('この名義の得意先') ? 10 : 0) })).sort((a, b) => b.n - a.n || _nyNameSortKey(_nyNameOf(a.c)).localeCompare(_nyNameSortKey(_nyNameOf(b.c)), 'ja'));
+  const rest = [...codes].filter(c => !why[c]).sort((a, b) => _nyNameSortKey(_nyNameOf(a)).localeCompare(_nyNameSortKey(_nyNameOf(b)), 'ja'));
+  _ny._edCodes = { cands, rest };
   const list = (open && ed.code) ? (open[ed.code] || []) : [];
   const inp = (k, label) => `<label style="font-size:12px;">${label} <input type="text" inputmode="numeric" value="${ed[k] || 0}" oninput="nyEdNum('${k}',this.value)" style="width:110px;padding:4px 6px;text-align:right;"></label>`;
   const showAdd = ed.code && !(r.codes || []).length && r.b.meigi;
@@ -17335,8 +17385,10 @@ function _nyEditor(r, cap) {
     ${_ny.out[r.b.gkey] ? `<div style="background:rgba(229,57,53,0.10);border-radius:6px;padding:6px 8px;margin-bottom:8px;font-size:12px;">⚠️ この入金は入金番号 ${_ny.out[r.b.gkey].no} で弥生用CSVに出しています。直すときは、弥生でその入金伝票を削除してから、印を外して出し直してください。 <button class="btn btn-secondary btn-sm" onclick="nyUnmarkOut()">出力済の印を外す</button></div>` : ''}
     <label style="font-size:12px;display:flex;align-items:center;gap:2px;cursor:pointer;"><input type="checkbox" style="width:auto;margin:0 4px 0 0;vertical-align:middle;" ${ed.none ? 'checked' : ''} onchange="nyEdNone(this.checked)"> 売掛の入金ではない（弥生の入金伝票に出さない）</label>
     ${ed.none ? '' : `
-    <div style="margin-top:8px;">得意先：<select onchange="nyEdCode(this.value)" style="max-width:100%;padding:4px;"><option value="">（選んでください）</option>
-      ${first.length ? `<optgroup label="この名義の得意先">${first.map(opt).join('')}</optgroup>` : ''}<optgroup label="ほかの得意先">${rest.map(opt).join('')}</optgroup></select></div>
+    <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">得意先：${ed.code ? `<b>${_nyEsc(_nyNameOf(ed.code))}</b>（${ed.code}）` : '<span style="color:#f57c00;">選んでください</span>'}
+      <input type="text" value="${_nyEsc(ed.q || '')}" oninput="nyEdFilter(this.value)" placeholder="名前・ふりがなの一部で絞る（例：きくまつ）" style="flex:1;min-width:220px;padding:4px 6px;"></div>
+    <select id="nyEdSel" size="7" onchange="nyEdCode(this.value)" style="width:100%;margin-top:4px;padding:2px;">${_nyEdOptions()}</select>
+    <div style="font-size:11px;color:var(--text-muted);">★は候補（金額が合う・名義のカナが似ている）。選ぶと、金額が合う請求・協賛金・手数料も入ります。</div>
     ${showAdd ? `<label style="font-size:12px;display:flex;align-items:center;gap:2px;margin-top:4px;cursor:pointer;"><input type="checkbox" style="width:auto;margin:0 4px 0 0;vertical-align:middle;" ${ed.addMeigi ? 'checked' : ''} onchange="_ny.ed.addMeigi=this.checked"> この名義「${_nyEsc(r.b.meigi)}」を名義表に足す（次から自動でこの得意先にする）</label>` : ''}
     <div style="margin-top:8px;">当てる請求（この入金の前に、まだ入金の無いもの・古い順。いくつでも選べます）：</div>
     <div style="margin:4px 0 0 8px;display:flex;flex-wrap:wrap;gap:4px;">${!open ? `<span style="color:var(--text-muted);">${cap ? cap.ym : ''} の売掛残高一覧表が無いので選べません</span>`
@@ -23157,6 +23209,7 @@ function _renderMtCards(el, list) {
           <button class="btn btn-secondary btn-sm" onclick="openMitsumoriEdit(${m.id})">✏️ 編集</button>
           ${m.type !== 'shanai' ? `<button class="btn btn-secondary btn-sm" onclick="openMitsumoriCopy(${m.id})" title="この見積りの中身で新しい見積りを作る（保存するまで何も作られません）">📋 コピー</button>` : ''}
           <button class="btn btn-secondary btn-sm" onclick="previewMitsumoriPdf(${m.id})">📄 帳票</button>
+          <button class="btn btn-secondary btn-sm" onclick="exportMitsumoriExcel(${m.id})" title="この見積書の中身をExcelで保存（取引先が原価として使う用。正式な見積書はPDF）">📊 Excel</button>
           ${_yyMtBtn(m, false)}
           <button class="btn btn-sm" style="background:rgba(198,40,40,0.2);color:#ef5350;border:1px solid #ef5350;" onclick="deleteMitsumori(${m.id})">削除</button>
         </div>
@@ -25977,6 +26030,144 @@ function _mtPdfFileTitle(m, docType) {
   const label = (docType === 'seikyusho' && _mtSeikyuZenkin(m)) ? '請求書（前金）' : (MT_PDF_FILE_LABEL[docType] || '御見積書'); // 【2026-12-12-07】
   return [torihiki, bukken, label].filter(Boolean).join(' ')
     .replace(/[\\/:*?"<>|]/g, '_'); // ファイル名に使えない文字を置き換え
+}
+
+// =====================================================================
+// 【2026-12-15-09】見積書をExcelで保存（1件ずつ）／【2026-12-15-10】枠（罫線）・太字・見出しの色を付けた
+// 用途：元請の営業さんが、こちらの見積りを原価として自分の見積りに乗せるため。正式な見積書はPDFのまま
+// 中身は見積書（PDF）と同じ：buildMtPdfLines の明細・小計・消費税（四捨五入）・合計。金額は値で入れる（式なし）。角印・振込先・原価の欄は入れない
+// 枠付きは ExcelJS 4.4.0（cdnjs）を［📊 Excel］を押したときだけ読み込む（起動時は読み込まない）。読み込めないときは SheetJS（起動時に読み込み済み）で枠なし
+// データの読み書きはしない（画面にある見積りから作るだけ）
+// =====================================================================
+const MT_EXCELJS_URL = 'https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js';
+const MT_EXCELJS_SRI = 'sha384-Pqp51FUN2/qzfxZxBCtF0stpc9ONI6MYZpVqmo8m20SoaQCzf+arZvACkLkirlPz';
+let _mtExcelJsP = null;
+function _mtLoadExcelJs() {
+  if (window.ExcelJS) return Promise.resolve();
+  if (!_mtExcelJsP) _mtExcelJsP = new Promise((res, rej) => {
+    const sc = document.createElement('script');
+    sc.src = MT_EXCELJS_URL; sc.integrity = MT_EXCELJS_SRI; sc.crossOrigin = 'anonymous';
+    sc.onload = () => window.ExcelJS ? res() : rej(new Error('ExcelJSが見つかりません'));
+    sc.onerror = () => { _mtExcelJsP = null; rej(new Error('ExcelJSを読み込めませんでした')); };
+    document.head.appendChild(sc);
+  });
+  return _mtExcelJsP;
+}
+// 見積書の中身（Excelの両方の作り方で共通）
+function _mtExcelModel(m) {
+  const { lines, subtotal, tax, total } = buildMtPdfLines(m);
+  const kaisha = _mtKaishaOf(m);
+  const plain = v => String(v ?? '').replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim();
+  const num = v => { const n = Number(String(v ?? '').replace(/,/g, '')); return (v === '' || v == null || isNaN(n)) ? plain(v) : n; };
+  const info = [['見積日', _mtDateStr(m)], ['宛先', plain(m.torihiki) + (m.aiteTanto ? '　' + plain(m.aiteTanto) : '')], ['物件名', plain(m.bukken)]];
+  if (m.type === 'uke' && (m.kojiStart || m.kojiEnd)) info.push(['工事予定日', plain(_mtKojiStr(m))]);
+  info.push(['見積元', _mtCompanyName(kaisha, false) + (m.tanto ? '　担当 ' + plain(m.tanto) : '')]);
+  const rows = lines.map(l => {
+    const tanka = Number(l[3]) || 0, amt = Number(l[4]) || 0;
+    return [plain(l[0]), num(l[1]), plain(l[2]), tanka !== 0 ? tanka : '', amt !== 0 ? amt : (plain(l[0]).startsWith('レッカー') ? '-' : ''), plain(l[5])];
+  });
+  const notes = [];
+  String(m.memo || '').split('\n').forEach(t => { if (plain(t)) notes.push(plain(t)); });
+  (m.comments || []).filter(Boolean).forEach(c => notes.push('・' + plain(c)));
+  return { title: m.type === 'shanai' ? '御見積書（社内）' : '御見積書', info, rows, subtotal, tax, total, notes, fileName: (_mtPdfFileTitle(m, 'mitsumori') || '御見積書') + '.xlsx' };
+}
+async function exportMitsumoriExcel(id) {
+  const m = (mitsumoriData || []).find(x => x.id === id);
+  if (!m) { alert('⚠️ 見積りが見つかりません'); return; }
+  let d;
+  try { d = _mtExcelModel(m); } catch (e) { console.warn('[見積りExcel] 中身を作れない', e); alert('⚠️ Excelを作れませんでした。（' + (e && (e.message || e)) + '）'); return; }
+  try {
+    await _mtLoadExcelJs();
+    await _mtExcelWithBorders(d);
+  } catch (e) {
+    console.warn('[見積りExcel] 枠付きで作れないので枠なしで作る', e);
+    try { _mtExcelPlain(d); } catch (e2) { console.warn('[見積りExcel] 作成に失敗', e2); alert('⚠️ Excelを作れませんでした。（' + (e2 && (e2.message || e2)) + '）'); }
+  }
+}
+// 枠付き（ExcelJS）
+async function _mtExcelWithBorders(d) {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('見積書', { pageSetup: { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
+  ws.columns = [{ width: 40 }, { width: 9 }, { width: 6 }, { width: 13 }, { width: 14 }, { width: 30 }];
+  const thin = { style: 'thin', color: { argb: 'FF999999' } };
+  const box = { top: thin, left: thin, bottom: thin, right: thin };
+  const font = { name: 'ＭＳ Ｐゴシック', size: 11 };
+  // 見出し
+  ws.mergeCells('A1:F1');
+  Object.assign(ws.getCell('A1'), { value: d.title, font: { ...font, size: 16, bold: true }, alignment: { horizontal: 'center', vertical: 'middle' } });
+  ws.getRow(1).height = 28;
+  let r = 3;
+  d.info.forEach(([k, v]) => {
+    ws.mergeCells(`B${r}:F${r}`);
+    Object.assign(ws.getCell(`A${r}`), { value: k, font: { ...font, bold: true }, border: box, fill: { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF2F2F2' } } });
+    Object.assign(ws.getCell(`B${r}`), { value: v, font, border: box });
+    ['C', 'D', 'E', 'F'].forEach(c => { ws.getCell(`${c}${r}`).border = box; });
+    r++;
+  });
+  r++;
+  // 明細
+  ['適用', '数量', '単位', '単価', '金額', '備考'].forEach((h, i) => {
+    Object.assign(ws.getCell(r, i + 1), { value: h, font: { ...font, bold: true }, border: box, alignment: { horizontal: 'center' }, fill: { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE0E0E0' } } });
+  });
+  r++;
+  d.rows.forEach(row => {
+    row.forEach((v, i) => {
+      const cell = ws.getCell(r, i + 1);
+      cell.value = v === '' ? null : v; cell.font = font; cell.border = box;
+      if (i === 3 || i === 4) { if (typeof v === 'number') cell.numFmt = '#,##0'; cell.alignment = { horizontal: 'right' }; }
+      else if (i === 1) cell.alignment = { horizontal: 'right' };
+      else if (i === 2) cell.alignment = { horizontal: 'center' };
+      else cell.alignment = { wrapText: true, vertical: 'middle' };
+    });
+    r++;
+  });
+  r++;
+  // 小計・消費税・合計（PDFと同じく右側）
+  [['小計', d.subtotal, false], ['消費税（10%）', d.tax, false], ['合計', d.total, true]].forEach(([k, v, strong]) => {
+    const fill = strong ? { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF9C4' } } : undefined;
+    const b = strong ? { top: { style: 'medium' }, left: { style: 'medium' }, bottom: { style: 'medium' }, right: { style: 'medium' } } : box;
+    Object.assign(ws.getCell(r, 4), { value: k, font: { ...font, bold: true, size: strong ? 13 : 11 }, border: b, ...(fill ? { fill } : {}) });
+    Object.assign(ws.getCell(r, 5), { value: v, numFmt: '#,##0', font: { ...font, bold: true, size: strong ? 13 : 11 }, border: b, alignment: { horizontal: 'right' }, ...(fill ? { fill } : {}) });
+    r++;
+  });
+  // 注意事項・特記事項
+  if (d.notes.length) {
+    r++;
+    ws.mergeCells(`A${r}:F${r}`);
+    Object.assign(ws.getCell(`A${r}`), { value: '注意事項・特記事項', font: { ...font, bold: true }, border: box, fill: { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF2F2F2' } } });
+    r++;
+    d.notes.forEach(t => {
+      ws.mergeCells(`A${r}:F${r}`);
+      Object.assign(ws.getCell(`A${r}`), { value: t, font: { ...font, size: 10 }, alignment: { wrapText: true, vertical: 'top' }, border: { left: thin, right: thin, bottom: thin } });
+      if (t.length > 60) ws.getRow(r).height = Math.ceil(t.length / 60) * 15;
+      r++;
+    });
+  }
+  const buf = await wb.xlsx.writeBuffer();
+  const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url; a.download = d.fileName;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+// 枠なし（SheetJS。ExcelJSを読み込めないとき）
+function _mtExcelPlain(d) {
+  if (typeof XLSX === 'undefined') throw new Error('Excelを作る部品が読み込めていません。画面を再読み込みしてください');
+  const aoa = [[d.title], ...d.info, []];
+  const headRow = aoa.length;
+  aoa.push(['適用', '数量', '単位', '単価', '金額', '備考'], ...d.rows, []);
+  const lastLine = headRow + d.rows.length;
+  const totRow = aoa.length;
+  aoa.push(['', '', '', '小計', d.subtotal], ['', '', '', '消費税（10%）', d.tax], ['', '', '', '合計', d.total]);
+  if (d.notes.length) aoa.push([], ['注意事項・特記事項'], ...d.notes.map(t => [t]));
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  const fmt = (r, c) => { const ref = XLSX.utils.encode_cell({ r, c }); if (ws[ref] && typeof ws[ref].v === 'number') ws[ref].z = '#,##0'; };
+  for (let r = headRow + 1; r <= lastLine; r++) { fmt(r, 3); fmt(r, 4); }
+  for (let r = totRow; r < totRow + 3; r++) fmt(r, 4);
+  ws['!cols'] = [{ wch: 40 }, { wch: 9 }, { wch: 6 }, { wch: 14 }, { wch: 14 }, { wch: 30 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, '見積書');
+  XLSX.writeFile(wb, d.fileName);
 }
 
 // --- 見積り明細行の再構築（見積書・注文書・注文請書で共通利用） ---
