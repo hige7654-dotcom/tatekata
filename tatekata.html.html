@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-15-03';
+const BUILD_VERSION = '2026-12-15-04';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -16973,7 +16973,8 @@ function _billingAlertRefreshHook() {
 // 仕様：claude/yayoi_nyukin_screen_draft.md、名義表：claude/nyukin_meigi_2026-12-14.md
 // 保存先：Firestore tatekata_nyukin/ARK（1ドキュメント。トランザクションで読み直してから書く＝同時に保存しても消し合わない）
 //   { bank: {明細キー: {date, kubun, amount, meigi, key}}, bankFiles: [説明], zan: {YYYY-MM: {コード: {code,name,pre,kai,uri,zan}}}, zanFiles: [{ym,name,n}],
-//     dec: {入金キー: {code, sel:[YYYY-MM…], kyo, fee, other, note, by, at} または {none:true, note, by, at}}, meigi: {そろえた名義: [コード]}, updatedAt }
+//     dec: {入金キー: {code, sel:[YYYY-MM…], kyo, fee, other, note, by, at} または {none:true, note, by, at}}, meigi: {そろえた名義: [コード]},
+//     out: {入金キー: {no, at, by, amt, code, date}}（2026-12-15-04 弥生CSVの出力済）, seq: 最後に使った入金番号, updatedAt }
 //   入金キー＝明細キーを「,」でつないだもの（同じ日・同じ名義の振込はまとめて1回）
 // 読み取りは「💰 入金（弥生）」を開いたとき1回と、保存のとき1回（起動時の読み込みは増やさない）
 // =====================================================================
@@ -16993,7 +16994,7 @@ const NY_MEIGI_DEFAULT = {
   '(カ)ヒラカタコウムテン': ['00000000101515'],
 };
 const NY_FEES = [0, 220, 330, 440, 495, 550, 605, 660, 715, 770, 880]; // 振込手数料として見たことのある額（＋近いもの）
-let _ny = { loaded: false, loading: null, mem: false, loadErr: '', bank: {}, bankFiles: [], zan: {}, zanFiles: [], dec: {}, meigi: {}, filter: 'all', open: null, ed: null, rows: [] };
+let _ny = { loaded: false, loading: null, mem: false, loadErr: '', bank: {}, bankFiles: [], zan: {}, zanFiles: [], dec: {}, meigi: {}, out: {}, seq: 0, filter: 'all', outYm: '', open: null, ed: null, rows: [] };
 
 function _nyNorm(x) { return String(x || '').normalize('NFKC').replace(/[ー－‐−]/g, '-').replace(/[\s　]/g, ''); }
 function _nyEsc(s) { return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
@@ -17003,7 +17004,7 @@ function _nyHasDb() { return typeof _db !== 'undefined' && !!_db; }
 function _nyRef() { return _db.collection('tatekata_nyukin').doc('ARK'); }
 function _nyMeigi() { return { ...NY_MEIGI_DEFAULT, ..._ny.meigi }; }
 function _nyUser() { try { return (firebase.auth().currentUser || {}).email || ''; } catch (e) { return ''; } }
-function _nyPick(d) { return { bank: { ...(d.bank || {}) }, bankFiles: [...(d.bankFiles || [])], zan: { ...(d.zan || {}) }, zanFiles: [...(d.zanFiles || [])], dec: { ...(d.dec || {}) }, meigi: { ...(d.meigi || {}) } }; }
+function _nyPick(d) { return { bank: { ...(d.bank || {}) }, bankFiles: [...(d.bankFiles || [])], zan: { ...(d.zan || {}) }, zanFiles: [...(d.zanFiles || [])], dec: { ...(d.dec || {}) }, meigi: { ...(d.meigi || {}) }, out: { ...(d.out || {}) }, seq: d.seq || 0 }; }
 async function _nyLoad() {
   if (!_nyHasDb()) { _ny.mem = true; _ny.loaded = true; return; }
   const snap = await _nyRef().get();
@@ -17331,6 +17332,7 @@ function _nyEditor(r, cap) {
   const showAdd = ed.code && !(r.codes || []).length && r.b.meigi;
   return `<div class="card" style="margin:4px 0 8px;border-left:4px solid #1e88e5;padding:10px 14px;font-size:13px;">
     <div style="font-weight:900;margin-bottom:8px;">${r.b.date.slice(5).replace('-', '/')}　${_nyEsc(r.b.meigi) || '（名義なし）'}　振込 ${_nyYen(r.b.amount)} を直す</div>
+    ${_ny.out[r.b.gkey] ? `<div style="background:rgba(229,57,53,0.10);border-radius:6px;padding:6px 8px;margin-bottom:8px;font-size:12px;">⚠️ この入金は入金番号 ${_ny.out[r.b.gkey].no} で弥生用CSVに出しています。直すときは、弥生でその入金伝票を削除してから、印を外して出し直してください。 <button class="btn btn-secondary btn-sm" onclick="nyUnmarkOut()">出力済の印を外す</button></div>` : ''}
     <label style="font-size:12px;display:flex;align-items:center;gap:2px;cursor:pointer;"><input type="checkbox" style="width:auto;margin:0 4px 0 0;vertical-align:middle;" ${ed.none ? 'checked' : ''} onchange="nyEdNone(this.checked)"> 売掛の入金ではない（弥生の入金伝票に出さない）</label>
     ${ed.none ? '' : `
     <div style="margin-top:8px;">得意先：<select onchange="nyEdCode(this.value)" style="max-width:100%;padding:4px;"><option value="">（選んでください）</option>
@@ -17349,6 +17351,93 @@ function _nyEditor(r, cap) {
       ${r.dec ? '<button class="btn btn-secondary btn-sm" onclick="nyEdReset()">自動に戻す</button>' : ''}
       <button class="btn btn-secondary btn-sm" onclick="nyEdClose()">閉じる</button>
     </div>
+  </div>`;
+}
+
+// ── 段階③：弥生の入金伝票CSV（2026-12-15-04）──
+// 形式：ONEの「入金明細8月-11月.txt」と同じ（本番・テストに取り込めた形）。1行＝入金伝票の1行、58項目＋行末カンマ、Shift_JIS
+//   4 入金日（令和の6桁）、5 入金番号（8桁）、6 "23"、11 得意先コード、13 担当者 555、14 行番号、15 区分の種類、17・18 入金区分、26 金額、40・53 得意先名
+//   行：振込 201（振込 − 売掛以外）→ 協賛金 502 → 手数料 301（0円の行は作らない）
+// 入金番号：本番は 70000001 からの連番（ONEの 00000001〜・売上CSVの 90000001〜 とぶつからない）。出したものは out に記録（トランザクション）して二重に出さない
+// 練習用：77000001 から（出すたびに最初から）。印は付けない。テスト_ONE取込での答え合わせ用
+// 本番のCSVは NY_FROM 以降の入金だけ（それより前は ONE が入れる分）
+const NY_FROM = '2027-03-01';
+const NY_FIRST_NO = 70000001, NY_PRAC_FIRST_NO = 77000001;
+const NY_KUBUN = { furi: ['2', '201', '振込    口座１'], kyo: ['5', '502', 'その他  協賛金'], fee: ['3', '301', '手数料  振込手数料'] };
+function _nyReiwa6(date) { const [y, m, d] = date.split('-'); return `${String(parseInt(y, 10) - 2018).padStart(2, '0')}${m}${d}`; }
+function _nyAmt(r) { return r.b.amount - r.other + r.kyo + r.fee; }
+function _nyCsvRows(r, no) {
+  const name = _yySjisFix(_nyNameOf(r.code));
+  const lines = [['furi', r.b.amount - r.other], ['kyo', r.kyo], ['fee', r.fee]].filter(x => x[1] > 0);
+  return lines.map(([k, amt], i) => {
+    const [kind, kc, kn] = NY_KUBUN[k];
+    return ['1', '1', '0', _nyReiwa6(r.b.date), String(no).padStart(8, '0'), '23', '0', '0', '0', '0', r.code, '', YY_TANTO,
+      String(i + 1), kind, '', kc, kn, '0', '', '0', '0', '', '0', '0', String(amt), '', '0', '0', '0', '', '0', '0', '', '', '', '', '', '',
+      name, ...Array(12).fill(''), name, '', '', '', '', ''];
+  });
+}
+function nySetOutYm(v) { _ny.outYm = v; renderNyukin(); }
+function _nyOutTargets(rows, prac) {
+  return rows.filter(r => ['ok', 'man'].includes(r.st) && r.code && (!_ny.outYm || r.b.date.startsWith(_ny.outYm)) && (prac || !_ny.out[r.b.gkey]));
+}
+async function nyExport(prac) {
+  const rows = _ny.rows;
+  let ch = _nyOutTargets(rows, prac);
+  if (!prac) {
+    const early = ch.filter(r => r.b.date < NY_FROM);
+    if (early.length === ch.length && ch.length) { alert(`本番のCSVは ${NY_FROM} 以降の入金から出せます（それより前はテクノONEが弥生に入れる分です）。\n答え合わせには「🧪 練習用に出す」を使ってください。`); return; }
+    ch = ch.filter(r => r.b.date >= NY_FROM);
+  }
+  if (!ch.length) { alert(prac ? '出せる入金がありません（決まった・人が決めた入金だけが出ます）' : 'まだ出していない入金はありません'); return; }
+  const total = ch.reduce((a, r) => a + _nyAmt(r), 0);
+  const todo = rows.filter(r => ['warn', 'ng', 'nozan'].includes(r.st) && (!_ny.outYm || r.b.date.startsWith(_ny.outYm))).length;
+  const names = ch.map(r => `・${r.b.date.slice(5).replace('-', '/')} ${_nyNameOf(r.code)}　${_nyYen(_nyAmt(r))}`);
+  if (!confirm(`${prac ? '🧪 練習用（印は付けません）\n' : ''}${ch.length}件（合計 ${_nyYen(total)}円）を弥生の入金伝票CSVに出${prac ? 'します' : 'して「出力済」にします'}。${todo ? `\n※ 確認が要る ${todo}件 は入っていません。` : ''}\n\n${names.slice(0, 30).join('\n')}${names.length > 30 ? `\n…ほか${names.length - 30}件` : ''}`)) return;
+  const all = ch.map(r => _nyCsvRows(r, 0)).flat().flat().join('');
+  const um = _yyUnmappable(all);
+  if (um) { alert(`⚠️ Shift_JISにできない文字があるため出せません：${um}`); return; }
+  let nos = {};
+  if (prac) { ch.forEach((r, i) => { nos[r.b.gkey] = NY_PRAC_FIRST_NO + i; }); }
+  else {
+    const at = new Date().toISOString(), by = _nyUser();
+    let conflict = [];
+    const ok = await _nySave(d => {
+      let seq = Math.max(d.seq || 0, NY_FIRST_NO - 1);
+      conflict = ch.filter(r => d.out[r.b.gkey]);
+      if (conflict.length) return;
+      ch.forEach(r => { const no = ++seq; nos[r.b.gkey] = no; d.out[r.b.gkey] = { no, at, by, amt: _nyAmt(r), code: r.code, date: r.b.date }; });
+      d.seq = seq;
+    });
+    if (!ok) return;
+    if (conflict.length) { alert('⚠️ この画面を開いた後に、ほかの人が同じ入金をCSVに出していました。CSVは出していません。画面を開き直してください。'); renderNyukin(); return; }
+  }
+  const out = []; ch.forEach(r => out.push(..._nyCsvRows(r, nos[r.b.gkey])));
+  const ym = _ny.outYm || `${ch[0].b.date.slice(0, 7)}${ch[ch.length - 1].b.date.slice(0, 7) !== ch[0].b.date.slice(0, 7) ? '〜' + ch[ch.length - 1].b.date.slice(0, 7) : ''}`;
+  _yyDownload(out, `ARK_弥生入金_${ym}_${ch.length}件${prac ? '_練習用' : ''}.csv`);
+  renderNyukin();
+}
+async function nyUnmarkOut() {
+  const r = _ny.rows[_ny.ed.i]; const o = _ny.out[r.b.gkey]; if (!o) return;
+  if (!confirm(`入金番号 ${o.no} の「出力済」の印を外します。\n弥生に取り込み済みなら、先に弥生でその入金伝票を削除してください（削除せずに出し直すと二重になります）。`)) return;
+  const ok = await _nySave(d => { delete d.out[r.b.gkey]; });
+  if (ok) renderNyukin();
+}
+function _nyOutBlock(rows) {
+  const yms = [...new Set(rows.map(r => r.b.date.slice(0, 7)))].sort();
+  const t = _nyOutTargets(rows, false); const tp = _nyOutTargets(rows, true);
+  const todo = rows.filter(r => ['warn', 'ng', 'nozan'].includes(r.st) && (!_ny.outYm || r.b.date.startsWith(_ny.outYm))).length;
+  const done = rows.filter(r => _ny.out[r.b.gkey] && (!_ny.outYm || r.b.date.startsWith(_ny.outYm))).length;
+  return `<div class="card" style="margin-top:12px;border-left:4px solid #2e7d32;padding:10px 14px;">
+    <div style="font-size:14px;font-weight:900;color:var(--accent2);margin-bottom:6px;">📤 弥生の入金伝票CSV（ARK）</div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;">
+      入金の月：<select onchange="nySetOutYm(this.value)" style="padding:4px;width:auto;"><option value="">すべて</option>${yms.map(y => `<option value="${y}" ${_ny.outYm === y ? 'selected' : ''}>${y}</option>`).join('')}</select>
+      <span>出せる（決まった・人が決めた）${tp.length}件・うちまだ出していない ${t.length}件・出力済 ${done}件${todo ? `・<span style="color:#f57c00;">確認が要る ${todo}件は出ません</span>` : ''}</span>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+      <button class="btn btn-primary btn-sm" onclick="nyExport(false)">📤 入金伝票CSVを出す（本番）</button>
+      <button class="btn btn-secondary btn-sm" onclick="nyExport(true)">🧪 練習用に出す</button>
+    </div>
+    <div style="font-size:11px;color:var(--text-muted);margin-top:6px;line-height:1.6;">本番は ${NY_FROM} 以降の入金から（それより前はテクノONEが弥生に入れる分）。入金番号は ${NY_FIRST_NO} からの連番で、出したものは「出力済」になり二度出しません。<br>練習用は印を付けず、番号は ${NY_PRAC_FIRST_NO} から。テスト_ONE取込での答え合わせに使います。</div>
   </div>`;
 }
 
@@ -17376,6 +17465,7 @@ function renderNyukin() {
   const ST = { ok: ['決まった', '#2e7d32'], man: ['人が決めた', '#1e88e5'], warn: ['確認して', '#f57c00'], ng: ['名義が無い', '#e53935'], nozan: ['残高表が無い', '#757575'], out: ['対象外', '#757575'], none: ['売掛以外', '#757575'] };
   const tr = (r, i) => {
     const [lab, col] = ST[r.st];
+    const o = _ny.out[r.b.gkey];
     const S = r.inv.reduce((a, x) => a + x.amt, 0);
     const rest = r.inv.length ? S - (r.b.amount - r.other + r.kyo + r.fee) : null;
     const showMoney = ['ok', 'man', 'warn'].includes(r.st);
@@ -17392,7 +17482,7 @@ function renderNyukin() {
       <td style="padding:6px 4px;text-align:right;font-family:'DM Mono',monospace;">${showMoney ? _nyYen(r.kyo) : ''}${r.est != null ? `<div style="font-size:10px;color:var(--text-muted);">目安 ${_nyYen(r.est)}</div>` : ''}</td>
       <td style="padding:6px 4px;text-align:right;font-family:'DM Mono',monospace;">${showMoney ? _nyYen(r.fee) : ''}</td>
       <td style="padding:6px 4px;text-align:right;font-family:'DM Mono',monospace;${rest ? 'color:#f57c00;font-weight:700;' : ''}">${rest == null ? '' : _nyYen(rest)}</td>
-      <td style="padding:6px 4px;"><span style="display:inline-block;padding:1px 8px;border-radius:9px;background:${col};color:#fff;font-size:11px;font-weight:700;white-space:nowrap;">${lab}</span>${r.why ? `<div style="font-size:10px;color:var(--text-muted);margin-top:2px;">${_nyEsc(r.why)}</div>` : ''}</td>
+      <td style="padding:6px 4px;"><span style="display:inline-block;padding:1px 8px;border-radius:9px;background:${col};color:#fff;font-size:11px;font-weight:700;white-space:nowrap;">${lab}</span>${r.why ? `<div style="font-size:10px;color:var(--text-muted);margin-top:2px;">${_nyEsc(r.why)}</div>` : ''}${o ? `<div style="font-size:10px;color:var(--accent2);margin-top:2px;">📤 ${o.no} 出力済${(o.amt !== _nyAmt(r) || o.code !== r.code || !['ok', 'man'].includes(r.st)) ? ' <span style="color:#e53935;font-weight:700;">⚠️ 出したときと中身が違う</span>' : ''}</div>` : ''}</td>
     </tr>`;
     if (_ny.open === r.b.gkey && _ny.ed) html += `<tr><td colspan="8" style="padding:0 4px;">${_nyEditor(r, cap)}</td></tr>`;
     return html;
@@ -17416,7 +17506,7 @@ function renderNyukin() {
     <div style="font-size:11px;color:var(--text-muted);margin-top:6px;line-height:1.6;">
       ・当てた請求：その月の初めに入金の無い売上（売掛残高一覧表の前月残を前の月の売上から割り当てたもの）から、古い月→どれか1か月→2〜3か月の合計の順に探します。<br>
       ・協賛金の目安：取引先管理の「協賛金（％）」から計算（税込・税抜の近いほう）。手数料は差の残り。残り：当てた請求 −（振込 − 売掛以外 ＋ 協賛金 ＋ 手数料）。プラスは一部入金の残り、マイナスは請求より多い分。
-    </div>`;
+    </div>${_nyOutBlock(rows)}`;
   if (_ny.ed && !_ny.ed.none) _nyEdCalc();
 }
 
