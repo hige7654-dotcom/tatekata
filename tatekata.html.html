@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-15-10';
+const BUILD_VERSION = '2026-12-16-01';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -6396,14 +6396,21 @@ function _isSumModeFor(torihiki, bukken) {
 // 編集保存時：同じ取引先・物件名の他の記録にも設定をそろえる。
 // ON：全記録を同じグループにまとめ、契約金額などを編集した記録と同じにする（1件の工事として計算するため）。
 // OFF：設定だけ外す（金額は1日ごとに入れ直してもらう）。
+// 【2026-12-16-01】1つの工事の担当（物件リーダー・見積担当・物件窓口・相手方担当）。グループでそろえる
+const UKE_TANTO_FIELDS = ['bukkenLeader', 'mitsumoriTanto', 'madoguchi', 'aiteTanto'];
 function _applyUkeModeToSiblings(ref, on) {
   if (!ref) return;
   const sibs = bukkenData.filter(x => x !== ref && x.torihiki === ref.torihiki && x.bukken === ref.bukken);
   if (on) {
     const gid = ref.groupId || ref.id;
+    // 【2026-12-16-01】保存した記録の担当が空欄なら、ほかの日の担当をもらう（「この日だけ」で空欄の日を保存したとき、その日だけ空欄にならないように）
+    UKE_TANTO_FIELDS.forEach(f => { if (!ref[f]) { const s = sibs.find(x => x[f]); if (s) ref[f] = s[f]; } });
     sibs.forEach(x => {
       x.ukeMode = true;
       x.groupId = gid;
+      // 【2026-12-16-01】担当もそろえる（保存した記録に入っている担当をほかの日へ。空欄のときはほかの日の担当を消さない）
+      //   以前は金額と見積りの紐づけだけをそろえていたため、TWW（合算設定）の「通常の工事」で、1日にだけリーダーが入る・物件の集計にリーダーが出ないことがあった（e-Town中尾A・B 2026-12-16）
+      UKE_TANTO_FIELDS.forEach(f => { if (ref[f]) x[f] = ref[f]; });
       x.mitumori = ref.mitumori;
       x.mitumori_month = ref.mitumori_month;
       x.mitumori_extra = ref.mitumori_extra;
@@ -9408,12 +9415,20 @@ function addBukken() {
       ...(( _masterIsYoyaku) ? { yoyaku: true } : {}),
       // 【2026-12-07-01】既存の同じ工事のグループに入れる
       ...(_joinRef ? { groupId: _joinGid, ukeMode: true, mitumori: _joinRef.mitumori, mitumori_month: _joinRef.mitumori_month, mitumori_extra: _joinRef.mitumori_extra, extra_date: _joinRef.extra_date } : {}),
+      // 【2026-12-16-01】既存の工事に入るとき、空欄の担当は工事の担当をもらう
+      ...(_joinRef ? Object.fromEntries(UKE_TANTO_FIELDS.filter(f => !{ bukkenLeader, mitsumoriTanto, aiteTanto, madoguchi }[f] && _joinRef[f]).map(f => [f, _joinRef[f]])) : {}),
       // 【2026-12-12-05】見積りの紐づけ（同じ工事にまとめる場合は、その工事の紐づけを引き継ぐ）
       ...(!_mtLinkEmpty(_mtLinkGet('m')) ? { mtLink: _mtLinkNorm(_mtLinkGet('m')) } : (_joinRef && !_mtLinkEmpty(_joinRef.mtLink) ? { mtLink: _mtLinkNorm(_joinRef.mtLink) } : {}))
     });
   });
   let _joinNote = '';
   if (_joinRef) {
+    // 【2026-12-16-01】登録で入れた担当は、工事のほかの日にも入れる（工事全体で1人のリーダー・窓口などにそろえる）
+    const _entered = { bukkenLeader, mitsumoriTanto, aiteTanto, madoguchi };
+    bukkenData.forEach(x => {
+      if ((x.groupId || x.id) !== _joinGid || x.torihiki !== torihiki || x.bukken !== bukken) return;
+      UKE_TANTO_FIELDS.forEach(f => { if (_entered[f]) x[f] = _entered[f]; });
+    });
     _invalidateUkeModeCache();
     _joinNote = `（登録済みの同じ工事にまとめました。契約金額は ¥${(parseInt(_joinRef.mitumori) || 0).toLocaleString()}）`;
   }
