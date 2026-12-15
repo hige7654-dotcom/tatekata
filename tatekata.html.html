@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-15-05';
+const BUILD_VERSION = '2026-12-15-06';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -17377,8 +17377,11 @@ function _nyCsvRows(r, no) {
   });
 }
 function nySetOutYm(v) { _ny.outYm = v; renderNyukin(); }
+// 【2026-12-15-06】CSVに出す入金日の範囲（締めごとに、締め日までの入金を出すため）。空欄なら制限なし。保存はしない（画面の中だけ）
+function nySetOutRange(k, v) { _ny[k] = v || ''; renderNyukin(); }
+function _nyInRange(r) { return (!_ny.outFrom || r.b.date >= _ny.outFrom) && (!_ny.outTo || r.b.date <= _ny.outTo); }
 function _nyOutTargets(rows, prac) {
-  return rows.filter(r => ['ok', 'man'].includes(r.st) && r.code && (!_ny.outYm || r.b.date.startsWith(_ny.outYm)) && (prac || !_ny.out[r.b.gkey]));
+  return rows.filter(r => ['ok', 'man'].includes(r.st) && r.code && (!_ny.outYm || r.b.date.startsWith(_ny.outYm)) && _nyInRange(r) && (prac || !_ny.out[r.b.gkey]));
 }
 async function nyExport(prac) {
   const rows = _ny.rows;
@@ -17390,9 +17393,10 @@ async function nyExport(prac) {
   }
   if (!ch.length) { alert(prac ? '出せる入金がありません（決まった・人が決めた入金だけが出ます）' : 'まだ出していない入金はありません'); return; }
   const total = ch.reduce((a, r) => a + _nyAmt(r), 0);
-  const todo = rows.filter(r => ['warn', 'ng', 'nozan'].includes(r.st) && (!_ny.outYm || r.b.date.startsWith(_ny.outYm))).length;
+  const todo = rows.filter(r => ['warn', 'ng', 'nozan'].includes(r.st) && (!_ny.outYm || r.b.date.startsWith(_ny.outYm)) && _nyInRange(r)).length;
   const names = ch.map(r => `・${r.b.date.slice(5).replace('-', '/')} ${_nyNameOf(r.code)}　${_nyYen(_nyAmt(r))}`);
-  if (!confirm(`${prac ? '🧪 練習用（印は付けません）\n' : ''}${ch.length}件（合計 ${_nyYen(total)}円）を弥生の入金伝票CSVに出${prac ? 'します' : 'して「出力済」にします'}。${todo ? `\n※ 確認が要る ${todo}件 は入っていません。` : ''}\n\n${names.slice(0, 30).join('\n')}${names.length > 30 ? `\n…ほか${names.length - 30}件` : ''}`)) return;
+  const rng = (_ny.outFrom || _ny.outTo) ? `入金日 ${_ny.outFrom ? _ny.outFrom.slice(5).replace('-', '/') : ''}〜${_ny.outTo ? _ny.outTo.slice(5).replace('-', '/') : ''} の分\n` : '';
+  if (!confirm(`${prac ? '🧪 練習用（印は付けません）\n' : ''}${rng}${ch.length}件（合計 ${_nyYen(total)}円）を弥生の入金伝票CSVに出${prac ? 'します' : 'して「出力済」にします'}。${todo ? `\n※ 確認が要る ${todo}件 は入っていません。` : ''}\n\n${names.slice(0, 30).join('\n')}${names.length > 30 ? `\n…ほか${names.length - 30}件` : ''}`)) return;
   const all = ch.map(r => _nyCsvRows(r, 0)).flat().flat().join('');
   const um = _yyUnmappable(all);
   if (um) { alert(`⚠️ Shift_JISにできない文字があるため出せません：${um}`); return; }
@@ -17412,7 +17416,9 @@ async function nyExport(prac) {
     if (conflict.length) { alert('⚠️ この画面を開いた後に、ほかの人が同じ入金をCSVに出していました。CSVは出していません。画面を開き直してください。'); renderNyukin(); return; }
   }
   const out = []; ch.forEach(r => out.push(..._nyCsvRows(r, nos[r.b.gkey])));
-  const ym = _ny.outYm || `${ch[0].b.date.slice(0, 7)}${ch[ch.length - 1].b.date.slice(0, 7) !== ch[0].b.date.slice(0, 7) ? '〜' + ch[ch.length - 1].b.date.slice(0, 7) : ''}`;
+  const d1 = ch[0].b.date, d2 = ch[ch.length - 1].b.date;
+  const ym = (_ny.outFrom || _ny.outTo) ? `${d1.replace(/-/g, '').slice(2)}-${d2.replace(/-/g, '').slice(2)}` // 範囲を指定したときは実際の入金日の最初〜最後（例 261201-261220）
+    : _ny.outYm || `${d1.slice(0, 7)}${d2.slice(0, 7) !== d1.slice(0, 7) ? '〜' + d2.slice(0, 7) : ''}`;
   _yyDownload(out, `ARK_弥生入金_${ym}_${ch.length}件${prac ? '_練習用' : ''}.csv`);
   renderNyukin();
 }
@@ -17425,19 +17431,23 @@ async function nyUnmarkOut() {
 function _nyOutBlock(rows) {
   const yms = [...new Set(rows.map(r => r.b.date.slice(0, 7)))].sort();
   const t = _nyOutTargets(rows, false); const tp = _nyOutTargets(rows, true);
-  const todo = rows.filter(r => ['warn', 'ng', 'nozan'].includes(r.st) && (!_ny.outYm || r.b.date.startsWith(_ny.outYm))).length;
-  const done = rows.filter(r => _ny.out[r.b.gkey] && (!_ny.outYm || r.b.date.startsWith(_ny.outYm))).length;
+  const todo = rows.filter(r => ['warn', 'ng', 'nozan'].includes(r.st) && (!_ny.outYm || r.b.date.startsWith(_ny.outYm)) && _nyInRange(r)).length;
+  const done = rows.filter(r => _ny.out[r.b.gkey] && (!_ny.outYm || r.b.date.startsWith(_ny.outYm)) && _nyInRange(r)).length;
+  const dIn = (k) => `<input type="date" value="${_ny[k] || ''}" onchange="nySetOutRange('${k}',this.value)" style="padding:3px 4px;width:auto;">`;
   return `<div class="card" style="margin-top:12px;border-left:4px solid #2e7d32;padding:10px 14px;">
     <div style="font-size:14px;font-weight:900;color:var(--accent2);margin-bottom:6px;">📤 弥生の入金伝票CSV（ARK）</div>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;">
       入金の月：<select onchange="nySetOutYm(this.value)" style="padding:4px;width:auto;"><option value="">すべて</option>${yms.map(y => `<option value="${y}" ${_ny.outYm === y ? 'selected' : ''}>${y}</option>`).join('')}</select>
+      入金日：${dIn('outFrom')}〜${dIn('outTo')}${(_ny.outFrom || _ny.outTo) ? ` <button class="btn btn-secondary btn-sm" onclick="_ny.outFrom='';_ny.outTo='';renderNyukin()">範囲を消す</button>` : ''}
+    </div>
+    <div style="font-size:12px;margin-top:6px;">
       <span>出せる（決まった・人が決めた）${tp.length}件・うちまだ出していない ${t.length}件・出力済 ${done}件${todo ? `・<span style="color:#f57c00;">確認が要る ${todo}件は出ません</span>` : ''}</span>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
       <button class="btn btn-primary btn-sm" onclick="nyExport(false)">📤 入金伝票CSVを出す（本番）</button>
       <button class="btn btn-secondary btn-sm" onclick="nyExport(true)">🧪 練習用に出す</button>
     </div>
-    <div style="font-size:11px;color:var(--text-muted);margin-top:6px;line-height:1.6;">本番は ${NY_FROM} 以降の入金から（それより前はテクノONEが弥生に入れる分）。入金番号は ${NY_FIRST_NO} からの連番で、出したものは「出力済」になり二度出しません。<br>練習用は印を付けず、番号は ${NY_PRAC_FIRST_NO} から。テスト_ONE取込での答え合わせに使います。</div>
+    <div style="font-size:11px;color:var(--text-muted);margin-top:6px;line-height:1.6;">締めごとに出すときは、入金日の範囲に「前回出した日の翌日〜今回の締め日」を入れてください（空欄なら制限なし）。<br>本番は ${NY_FROM} 以降の入金から（それより前はテクノONEが弥生に入れる分）。入金番号は ${NY_FIRST_NO} からの連番で、出したものは「出力済」になり二度出しません。<br>練習用は印を付けず、番号は ${NY_PRAC_FIRST_NO} から。テスト_ONE取込での答え合わせに使います。</div>
   </div>`;
 }
 
