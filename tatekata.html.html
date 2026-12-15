@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-15-02';
+const BUILD_VERSION = '2026-12-15-03';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -1939,18 +1939,18 @@ firebase.initializeApp({
     <div id="billingAlertBody"></div>
   </div>
 
-  <!-- ===== 入金（弥生）ビュー（2026-12-15-02：段階① 読み込みと照合の一覧。表示だけで、何も保存しない） ===== -->
+  <!-- ===== 入金（弥生）ビュー（2026-12-15-03：段階② 読み込み・照合・人が直す・名義表。保存先 tatekata_nyukin/ARK） ===== -->
   <div id="seikyuViewNyukin" style="display:none;">
     <div class="card" style="border-left:4px solid #2e7d32;margin-bottom:12px;">
-      <div style="font-size:15px;font-weight:900;color:#2e7d32;margin-bottom:4px;">💰 入金（弥生）〈試作：表示だけ〉</div>
+      <div style="font-size:15px;font-weight:900;color:#2e7d32;margin-bottom:4px;">💰 入金（弥生）〈試作：CSVはまだ出せません〉</div>
       <div style="font-size:11px;color:var(--text-muted);line-height:1.6;">
         ARKの口座の明細（全銀 .dat／CSV）と、弥生の売掛残高一覧表（月ごとのファイル）を読み込むと、入金ごとに得意先と請求を当てて一覧にします。<br>
-        いまは見るだけです（読み込んだファイルは保存しません。画面を開き直したら、もう一度読み込んでください）。
+        読み込んだ明細・残高表と、人が決めた内容・名義表はサーバーに保存します（毎月、新しい月の分だけ読み込めば足ります）。合わない行は押して直してください。
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
         <label class="btn btn-primary btn-sm" style="cursor:pointer;">🏦 銀行の明細を読む<input type="file" accept=".dat,.csv,.txt" multiple style="display:none;" onchange="nyLoadBank(this)"></label>
         <label class="btn btn-primary btn-sm" style="cursor:pointer;">📒 売掛残高一覧表を読む<input type="file" accept=".txt,.csv" multiple style="display:none;" onchange="nyLoadZan(this)"></label>
-        <button class="btn btn-secondary btn-sm" onclick="nyClear()">読み込みを消す</button>
+        <button class="btn btn-secondary btn-sm" onclick="nyClearFiles()">読み込んだファイルを消す</button>
       </div>
       <div id="nyFiles" style="margin-top:8px;font-size:12px;"></div>
     </div>
@@ -16969,10 +16969,15 @@ function _billingAlertRefreshHook() {
 }
 
 // =====================================================================
-// 💰 入金（弥生）段階①：読み込みと照合の一覧（2026-12-15-02）。表示だけ・保存なし
+// 💰 入金（弥生）段階②：読み込み・照合・人が直す・名義表（2026-12-15-03）
 // 仕様：claude/yayoi_nyukin_screen_draft.md、名義表：claude/nyukin_meigi_2026-12-14.md
+// 保存先：Firestore tatekata_nyukin/ARK（1ドキュメント。トランザクションで読み直してから書く＝同時に保存しても消し合わない）
+//   { bank: {明細キー: {date, kubun, amount, meigi, key}}, bankFiles: [説明], zan: {YYYY-MM: {コード: {code,name,pre,kai,uri,zan}}}, zanFiles: [{ym,name,n}],
+//     dec: {入金キー: {code, sel:[YYYY-MM…], kyo, fee, other, note, by, at} または {none:true, note, by, at}}, meigi: {そろえた名義: [コード]}, updatedAt }
+//   入金キー＝明細キーを「,」でつないだもの（同じ日・同じ名義の振込はまとめて1回）
+// 読み取りは「💰 入金（弥生）」を開いたとき1回と、保存のとき1回（起動時の読み込みは増やさない）
 // =====================================================================
-// 名義表（そろえた名義 → 弥生の得意先コード）。段階②で画面から足せるようにして保存する
+// 名義表の初めの中身（そろえた名義 → 弥生の得意先コード）。画面で足した分は dec と同じドキュメントの meigi に入り、こちらより優先
 const NY_MEIGI_DEFAULT = {
   'アカバトシオ': ['99999000000002'], 'アシバコウゲイシヤ.カ': ['00000000101737'], 'アサヒカセイホ-ムズコン': ['00000000102200'],
   'ア-リス': ['00000000102183'], 'エマチユウモクザイ(カ': ['00000000101442'], 'カ)イバラキモクザイソ': ['00000000101979'],
@@ -16988,28 +16993,54 @@ const NY_MEIGI_DEFAULT = {
   '(カ)ヒラカタコウムテン': ['00000000101515'],
 };
 const NY_FEES = [0, 220, 330, 440, 495, 550, 605, 660, 715, 770, 880]; // 振込手数料として見たことのある額（＋近いもの）
-let _ny = { bank: [], bankFiles: [], zan: {}, zanFiles: [], filter: 'all' };
+let _ny = { loaded: false, loading: null, mem: false, loadErr: '', bank: {}, bankFiles: [], zan: {}, zanFiles: [], dec: {}, meigi: {}, filter: 'all', open: null, ed: null, rows: [] };
 
-function _nyNorm(x) {
-  return String(x || '').normalize('NFKC').replace(/[ー－‐−]/g, '-').replace(/[\s　]/g, '');
-}
+function _nyNorm(x) { return String(x || '').normalize('NFKC').replace(/[ー－‐−]/g, '-').replace(/[\s　]/g, ''); }
 function _nyEsc(s) { return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
 function _nyYen(n) { return (n || 0).toLocaleString('ja-JP'); }
+function _nyYmLabel(ym) { const m = String(ym).match(/^(\d{4})-(\d{2})(以前)?$/); return m ? `${parseInt(m[2], 10)}月${m[3] ? '以前' : ''}` : ym; }
+function _nyHasDb() { return typeof _db !== 'undefined' && !!_db; }
+function _nyRef() { return _db.collection('tatekata_nyukin').doc('ARK'); }
+function _nyMeigi() { return { ...NY_MEIGI_DEFAULT, ..._ny.meigi }; }
+function _nyUser() { try { return (firebase.auth().currentUser || {}).email || ''; } catch (e) { return ''; } }
+function _nyPick(d) { return { bank: { ...(d.bank || {}) }, bankFiles: [...(d.bankFiles || [])], zan: { ...(d.zan || {}) }, zanFiles: [...(d.zanFiles || [])], dec: { ...(d.dec || {}) }, meigi: { ...(d.meigi || {}) } }; }
+async function _nyLoad() {
+  if (!_nyHasDb()) { _ny.mem = true; _ny.loaded = true; return; }
+  const snap = await _nyRef().get();
+  Object.assign(_ny, _nyPick(snap.exists ? (snap.data() || {}) : {}));
+  _ny.loaded = true; _ny.loadErr = '';
+}
+// mut(d) で d（サーバーの今の中身のコピー）を書き換えて保存。サーバーにつながっていない（試験の画面）ときは画面の中だけ
+async function _nySave(mut) {
+  if (_ny.mem) { const d = _nyPick(_ny); mut(d); Object.assign(_ny, d); return true; }
+  try {
+    const d = await _db.runTransaction(async tx => {
+      const snap = await tx.get(_nyRef());
+      const d = _nyPick(snap.exists ? (snap.data() || {}) : {});
+      mut(d);
+      tx.set(_nyRef(), { ...d, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+      return d;
+    });
+    Object.assign(_ny, d); return true;
+  } catch (e) {
+    console.warn('[入金] 保存に失敗', e);
+    alert(`⚠️ 保存に失敗しました。通信を確認して、もう一度やってください。\n（${e && (e.message || e)}）`);
+    return false;
+  }
+}
 // 文字コード：UTF-8で読めなければShift-JIS
 async function _nyReadFile(f) {
   const buf = await f.arrayBuffer();
   try { return { text: new TextDecoder('utf-8', { fatal: true }).decode(buf), sjis: false, buf }; }
   catch (e) { return { text: new TextDecoder('shift_jis').decode(buf), sjis: true, buf }; }
 }
-// 令和YYMMDD → YYYY-MM-DD
 function _nyReiwa(s) { const y = 2018 + parseInt(s.slice(0, 2), 10); return `${y}-${s.slice(2, 4)}-${s.slice(4, 6)}`; }
-
-// 全銀形式（200文字／200バイトの固定長）。入払区分1（入金）だけ。取引区分11＝振込、それ以外（10 現金など）は対象外として持つ
+// 全銀形式（200文字／200バイトの固定長）。入払区分1（入金）だけ。取引区分11＝振込、それ以外（10 現金など）は対象外
 function _nyParseZengin(r) {
   const recs = [];
   if (r.sjis) {
     const u8 = new Uint8Array(r.buf); const dec = new TextDecoder('shift_jis');
-    for (let i = 0; i + 1 <= u8.length; i += 200) recs.push(dec.decode(u8.slice(i, i + 200)));
+    for (let i = 0; i < u8.length; i += 200) recs.push(dec.decode(u8.slice(i, i + 200)));
   } else {
     const t = r.text.replace(/[\r\n]/g, '');
     for (let i = 0; i < t.length; i += 200) recs.push(t.slice(i, i + 200));
@@ -17030,38 +17061,38 @@ function _nyParseCsv(r) {
     if (i === 1 && c[4]) period = c[4].trim();
     const d = (c[0] || '').trim();
     if (!/^\d{4}\/\d{2}\/\d{2}$/.test(d)) return;
-    const tekiyo = _nyNorm(c[1]);
-    if (tekiyo.startsWith('振込入金')) out.push({ date: d.replace(/\//g, '-'), kubun: '11', amount: parseInt(c[3], 10) || 0, meigi: _nyNorm(c[2]) });
-    else if (/^\d+$/.test((c[3] || '').trim()) && !(c[2] || '').trim().match(/^\d+$/)) { /* 出金（金額が3列目）は使わない */ }
+    if (_nyNorm(c[1]).startsWith('振込入金')) out.push({ date: d.replace(/\//g, '-'), kubun: '11', amount: parseInt(c[3], 10) || 0, meigi: _nyNorm(c[2]) });
   });
   return { rows: out, period };
 }
-
 async function nyLoadBank(input) {
   const files = [...input.files]; input.value = '';
+  const parsed = [];
   for (const f of files) {
     try {
       const r = await _nyReadFile(f);
       const isZengin = /^1\d{2}/.test(r.text.trim()) && !r.text.includes(',');
       const p = isZengin ? _nyParseZengin(r) : _nyParseCsv(r);
-      // 同じ入金を二重に入れない：ファイルの中で（日付・金額・名義）が同じものは何件目かまで含めて見る
-      const cnt = {}; let added = 0, dup = 0;
-      p.rows.forEach(x => {
-        const k0 = `${x.date}|${x.amount}|${x.meigi}|${x.kubun}`; cnt[k0] = (cnt[k0] || 0) + 1; const key = `${k0}|${cnt[k0]}`;
-        if (_ny.bank.some(b => b.key === key)) { dup++; return; }
-        _ny.bank.push({ ...x, key }); added++;
-      });
-      _ny.bankFiles.push(`${f.name}（${isZengin ? '全銀' : 'CSV'}${p.period ? '・' + p.period : ''}）入金${added}件${dup ? `・重なり${dup}件は除いた` : ''}`);
+      // 同じ入金を二重に入れない：ファイルの中で（日付・金額・名義・区分）が同じものは何件目かまで含めたキーにする
+      const cnt = {};
+      p.rows.forEach(x => { const k0 = `${x.date}|${x.amount}|${x.meigi}|${x.kubun}`; cnt[k0] = (cnt[k0] || 0) + 1; x.key = `${k0}|${cnt[k0]}`; });
+      parsed.push({ f, isZengin, p });
     } catch (e) { console.warn('[入金] 明細の読み込みエラー', e); alert(`⚠️ ${f.name} を読めませんでした`); }
   }
-  _ny.bank.sort((a, b) => a.date.localeCompare(b.date));
+  if (!parsed.length) return;
+  await _nySave(d => {
+    parsed.forEach(({ f, isZengin, p }) => {
+      let added = 0, dup = 0;
+      p.rows.forEach(x => { if (d.bank[x.key]) dup++; else { d.bank[x.key] = x; added++; } });
+      d.bankFiles.push(`${f.name}（${isZengin ? '全銀' : 'CSV'}${p.period ? '・' + p.period : ''}）入金${added}件${dup ? `・読み込み済み${dup}件は除いた` : ''}`);
+    });
+  });
   renderNyukin();
 }
-
-// 売掛残高一覧表（1行＝1得意先。5 コード・6 名前・7 前月残・8 回収・10 当月掛売上・12 当月残・13〜18 回収の内訳）。月はファイル名の「○月」から（違えば直せる）
+// 売掛残高一覧表（1行＝1得意先。5 コード・6 名前・7 前月残・8 回収・10 当月掛売上・12 当月残）。月はファイル名の「○月」から推測して確かめる
 async function nyLoadZan(input) {
   const files = [...input.files]; input.value = '';
-  const now = new Date();
+  const now = new Date(); const got = [];
   for (const f of files) {
     try {
       const r = await _nyReadFile(f);
@@ -17076,17 +17107,29 @@ async function nyLoadZan(input) {
       const m = f.name.match(/(\d{1,2})月/);
       let ym = '';
       if (m) { const mm = parseInt(m[1], 10); const y = mm <= now.getMonth() + 2 ? now.getFullYear() : now.getFullYear() - 1; ym = `${y}-${String(mm).padStart(2, '0')}`; }
-      ym = prompt(`${f.name} は何年何月の売掛残高一覧表ですか？（YYYY-MM）`, ym) || '';
-      if (!/^\d{4}-\d{2}$/.test(ym.trim())) { alert('年月が分からないので読み込みませんでした'); continue; }
-      ym = ym.trim();
-      _ny.zan[ym] = rows;
-      _ny.zanFiles = _ny.zanFiles.filter(x => x.ym !== ym).concat([{ ym, name: f.name, n: Object.keys(rows).length }]);
+      ym = (prompt(`${f.name} は何年何月の売掛残高一覧表ですか？（YYYY-MM）`, ym) || '').trim();
+      if (!/^\d{4}-\d{2}$/.test(ym)) { alert('年月が分からないので読み込みませんでした'); continue; }
+      got.push({ ym, rows, name: f.name });
     } catch (e) { console.warn('[入金] 残高表の読み込みエラー', e); alert(`⚠️ ${f.name} を読めませんでした`); }
   }
-  _ny.zanFiles.sort((a, b) => a.ym.localeCompare(b.ym));
+  if (!got.length) return;
+  const re = got.filter(g => _ny.zan[g.ym]).map(g => g.ym);
+  if (re.length && !confirm(`${re.join('・')} の売掛残高一覧表はもう読み込んであります。新しいファイルで置き換えますか？`)) return;
+  await _nySave(d => {
+    got.forEach(g => {
+      d.zan[g.ym] = g.rows;
+      d.zanFiles = d.zanFiles.filter(x => x.ym !== g.ym).concat([{ ym: g.ym, name: g.name, n: Object.keys(g.rows).length }]);
+    });
+    d.zanFiles.sort((a, b) => a.ym.localeCompare(b.ym));
+  });
   renderNyukin();
 }
-function nyClear() { _ny = { bank: [], bankFiles: [], zan: {}, zanFiles: [], filter: 'all' }; renderNyukin(); }
+async function nyClearFiles() {
+  if (!confirm('読み込んだ銀行の明細と売掛残高一覧表をすべて消しますか？\n（人が決めた内容と名義表は残ります。同じ明細を読み込み直せば、決めた内容もそのまま使われます）')) return;
+  _ny.open = null; _ny.ed = null;
+  await _nySave(d => { d.bank = {}; d.bankFiles = []; d.zan = {}; d.zanFiles = []; });
+  renderNyukin();
+}
 function nySetFilter(f) { _ny.filter = f; renderNyukin(); }
 
 function _nyPrevYm(ym, k) { const [y, m] = ym.split('-').map(Number); const d = new Date(y, m - 1 - k, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; }
@@ -17108,7 +17151,12 @@ function _nyOpenAtMonth(ym) {
   return open;
 }
 function _nyTorihiki(code) { return (typeof torihikiData !== 'undefined' ? torihikiData : []).find(t => String(t.yayoiCode || '').trim() === code); }
-// 請求額 X と振込額 T の差を 協賛金＋手数料 に分ける。ok=true なら自動で決めてよい
+function _nyNameOf(code) {
+  if (!code) return '';
+  for (const ym of Object.keys(_ny.zan).sort().reverse()) { const z = _ny.zan[ym][code]; if (z) return z.name; }
+  const t = _nyTorihiki(code); return t ? t.name : code;
+}
+// 請求額 X と振込額 T の差を 協賛金＋手数料 に分ける。ok=true なら自動で決めてよい。差が大きい（一部入金）なら null
 function _nySplit(code, X, T) {
   const d = X - T;
   if (d === 0) return { ok: true, kyo: 0, fee: 0 };
@@ -17126,8 +17174,7 @@ function _nySplit(code, X, T) {
         if (!best || sc < best.sc) best = { sc, ok, kyo, fee, est: Math.round(e) };
       });
     });
-    if (best) return { ok: best.ok, kyo: best.kyo, fee: best.fee, est: best.est, why: best.ok ? '' : '協賛金・手数料を確認' };
-    return null; // 差が協賛金＋手数料より大きい → 一部入金として扱う
+    return best ? { ok: best.ok, kyo: best.kyo, fee: best.fee, est: best.est, why: best.ok ? '' : '協賛金・手数料を確認' } : null;
   }
   if (d <= 1000) return { ok: NY_FEES.includes(d), kyo: 0, fee: d, why: NY_FEES.includes(d) ? '' : '差が手数料の額らしくない（協賛金？）' };
   return null;
@@ -17147,26 +17194,52 @@ function _nyFind(code, list, T) {
   }
   return soft;
 }
-
-function _nyCompute() {
-  const rows = []; const openBy = {};
-  // 同じ日・同じ名義の振込は1回の入金としてまとめる（ONEも1つの入金番号にしている。例：小堀建設 10/20 717,200＋682,000）
+// 同じ日・同じ名義の振込は1回の入金としてまとめる（ONEも1つの入金番号にしている。例：小堀建設 10/20 717,200＋682,000）
+function _nyGroups() {
+  const M = _nyMeigi();
+  const rows = Object.values(_ny.bank).sort((a, b) => a.date.localeCompare(b.date) || a.key.localeCompare(b.key));
   const groups = [];
-  _ny.bank.forEach(b0 => {
-    const codes = NY_MEIGI_DEFAULT[b0.meigi];
+  rows.forEach(b0 => {
+    const codes = M[b0.meigi];
     const g = b0.kubun === '11' && codes && codes.length === 1 && groups.find(x => x.kubun === '11' && x.date === b0.date && x.meigi === b0.meigi);
-    if (g) { g.parts.push(b0.amount); g.amount += b0.amount; }
-    else groups.push({ ...b0, parts: [b0.amount] });
+    if (g) { g.parts.push(b0.amount); g.amount += b0.amount; g.keys.push(b0.key); }
+    else groups.push({ ...b0, parts: [b0.amount], keys: [b0.key] });
   });
-  groups.forEach(b => {
-    const r = { b, codes: NY_MEIGI_DEFAULT[b.meigi] || null, code: null, st: '', why: '', inv: [], X: 0, kyo: 0, fee: 0, est: null };
+  groups.forEach(g => { g.gkey = g.keys.join(','); });
+  return groups;
+}
+// 照合。captureKey の入金の直前の「まだ入金の無い請求」を cap に写して返す（直す画面で使う）
+function _nyCompute(captureKey) {
+  const M = _nyMeigi(); const rows = []; const openBy = {}; let cap = null;
+  const take = (list, idxs, amount) => { // 選んだ請求から古い順に amount を引く
+    let rem = amount;
+    idxs.forEach(i => { const a = Math.min(list[i].amt, rem); list[i].amt -= a; rem -= a; });
+    for (let i = list.length - 1; i >= 0; i--) if (list[i].amt <= 0) list.splice(i, 1);
+  };
+  _nyGroups().forEach(b => {
+    const d = _ny.dec[b.gkey] || null;
+    const r = { b, codes: M[b.meigi] || null, code: null, st: '', why: '', inv: [], kyo: 0, fee: 0, other: 0, est: null, dec: d };
     rows.push(r);
     if (b.kubun !== '11') { r.st = 'out'; r.why = '振込ではない入金（現金など）'; return; }
-    if (!r.codes) { r.st = 'ng'; r.why = '名義表に無い'; return; }
     const ym = b.date.slice(0, 7);
-    if (!_ny.zan[ym]) { r.st = 'nozan'; r.why = `${ym} の売掛残高一覧表が無い`; r.code = r.codes.length === 1 ? r.codes[0] : null; return; }
-    if (!openBy[ym]) openBy[ym] = _nyOpenAtMonth(ym);
-    const open = openBy[ym];
+    if (_ny.zan[ym] && !openBy[ym]) openBy[ym] = _nyOpenAtMonth(ym);
+    const open = openBy[ym] || null;
+    if (captureKey === b.gkey) cap = { ym, open: open ? JSON.parse(JSON.stringify(open)) : null };
+    // 人が決めたもの
+    if (d) {
+      if (d.none) { r.st = 'none'; r.why = '売掛の入金ではない（CSVに出さない）' + (d.note ? '：' + d.note : ''); return; }
+      r.code = d.code; r.kyo = d.kyo || 0; r.fee = d.fee || 0; r.other = d.other || 0;
+      if (!open) { r.st = 'nozan'; r.why = `${ym} の売掛残高一覧表が無い`; return; }
+      const list = open[r.code] || (open[r.code] = []);
+      const idxs = []; const miss = [];
+      (d.sel || []).forEach(y => { const i = list.findIndex(x => x.ym === y); if (i >= 0) { idxs.push(i); r.inv.push({ ...list[i] }); } else miss.push(_nyYmLabel(y)); });
+      take(list, idxs, b.amount - r.other + r.kyo + r.fee);
+      r.st = miss.length ? 'warn' : 'man';
+      r.why = [miss.length ? `選んだ請求（${miss.join('・')}）がもう無い` : '', d.note || ''].filter(Boolean).join('・');
+      return;
+    }
+    if (!r.codes) { r.st = 'ng'; r.why = '名義表に無い'; return; }
+    if (!open) { r.st = 'nozan'; r.why = `${ym} の売掛残高一覧表が無い`; r.code = r.codes.length === 1 ? r.codes[0] : null; return; }
     // 名義が同じ得意先が複数（住友林業HE）：ぴったり当たる得意先が1つならそれ
     let pick = null;
     if (r.codes.length === 1) { r.code = r.codes[0]; pick = _nyFind(r.code, open[r.code] || [], b.amount); }
@@ -17175,81 +17248,176 @@ function _nyCompute() {
       if (hits.length === 1) { r.code = hits[0].c; pick = hits[0].f; r.multi = true; }
       else { r.st = 'warn'; r.why = hits.length ? '事業部を選んでください（金額が合う先が複数）' : '事業部を選んでください（金額が合う先が無い）'; return; }
     }
-    const list = open[r.code] || [];
-    if (pick && pick.sp.ok) {
-      r.inv = pick.idx.map(i => ({ ...list[i] })); r.X = pick.X; r.kyo = pick.sp.kyo; r.fee = pick.sp.fee; r.est = pick.sp.est ?? null;
-      r.st = 'ok'; r.why = pick.idx.length > 1 ? `${pick.idx.length}か月分の合計` : (pick.idx[0] > 0 ? '古い月より先に新しい月を払った' : '');
-      if (r.multi) r.why = (r.why ? r.why + '・' : '') + '金額で事業部を決めた';
-      pick.idx.slice().sort((a, b) => b - a).forEach(i => list.splice(i, 1));
+    const list = open[r.code] || (open[r.code] = []);
+    if (pick) {
+      r.inv = pick.idx.map(i => ({ ...list[i] })); r.kyo = pick.sp.kyo; r.fee = pick.sp.fee; r.est = pick.sp.est ?? null;
+      if (pick.sp.ok) {
+        r.st = 'ok'; r.why = pick.idx.length > 1 ? `${pick.idx.length}か月分の合計` : (pick.idx[0] > 0 ? '古い月より先に新しい月を払った' : '');
+        if (r.multi) r.why = (r.why ? r.why + '・' : '') + '金額で事業部を決めた';
+      } else { r.st = 'warn'; r.why = pick.sp.why || '確認してください'; }
+      take(list, pick.idx, b.amount + r.kyo + r.fee);
       return;
     }
-    if (pick && pick.sp) {
-      r.inv = pick.idx.map(i => ({ ...list[i] })); r.X = pick.X; r.kyo = pick.sp.kyo; r.fee = pick.sp.fee; r.est = pick.sp.est ?? null;
-      r.st = 'warn'; r.why = pick.sp.why || '確認してください';
-      pick.idx.slice().sort((a, b) => b - a).forEach(i => list.splice(i, 1));
-      return;
-    }
-    // 当たらない：古い順に振込額の分だけ減らしておく（一部入金・請求より多い）
+    // 当たらない：古い請求から振込額の分だけ減らしておく（一部入金・請求より多い）
     const total = list.reduce((a, x) => a + x.amt, 0);
     r.st = 'warn';
     if (!list.length) r.why = 'まだ入金の無い請求が無い（前金？売掛以外のお金？）';
-    else if (b.amount > total) r.why = `請求より多い（まだ入金の無い請求の合計 ${_nyYen(total)}）`;
-    else r.why = '一部入金？（請求の額と合わない）';
-    r.inv = list.map(x => ({ ...x })); r.X = total;
-    let rem = b.amount;
-    while (rem > 0 && list.length) { if (list[0].amt <= rem) { rem -= list[0].amt; list.shift(); } else { list[0].amt -= rem; rem = 0; } }
+    else if (b.amount > total) { r.why = '請求より多い（売掛以外のお金が混ざっている？）'; r.inv = list.map(x => ({ ...x })); }
+    else { r.why = '一部入金？（請求の額と合わない）'; r.inv = [{ ...list[0] }]; }
+    take(list, list.map((_, i) => i), b.amount);
   });
-  return rows;
+  return { rows, cap };
+}
+
+// ── 直す画面 ──
+function nyOpenEdit(i) {
+  const r = _ny.rows[i]; if (!r) return;
+  if (_ny.open === r.b.gkey) { _ny.open = null; _ny.ed = null; renderNyukin(); return; }
+  _ny.open = r.b.gkey;
+  const d = r.dec;
+  _ny.ed = {
+    i, none: !!(d && d.none), code: r.code || (r.codes && r.codes.length === 1 ? r.codes[0] : ''),
+    sel: new Set((d && d.sel) || r.inv.map(x => x.ym)), kyo: r.kyo || 0, fee: r.fee || 0, other: r.other || 0, note: (d && d.note) || '',
+    addMeigi: !r.codes,
+  };
+  renderNyukin();
+}
+function nyEdCode(v) { const ed = _ny.ed; ed.code = v; ed.sel = new Set(); ed.addMeigi = !!(v && !(_nyMeigi()[_ny.rows[ed.i].b.meigi] || []).includes(v) && !(_ny.rows[ed.i].codes || []).length); renderNyukin(); }
+function nyEdSel(ym, on) { on ? _ny.ed.sel.add(ym) : _ny.ed.sel.delete(ym); _nyEdCalc(); }
+function nyEdNum(k, v) { _ny.ed[k] = parseInt(String(v).replace(/[^\d-]/g, ''), 10) || 0; _nyEdCalc(); }
+function nyEdNone(on) { _ny.ed.none = on; renderNyukin(); }
+function _nyEdCalc() {
+  const el = document.getElementById('nyEdCalc'); const ed = _ny.ed; if (!el || !ed) return;
+  const r = _ny.rows[ed.i]; const list = ((_ny._cap && _ny._cap.open) || {})[ed.code] || [];
+  const S = list.filter(x => ed.sel.has(x.ym)).reduce((a, x) => a + x.amt, 0);
+  const A = r.b.amount - ed.other + ed.kyo + ed.fee;
+  const rest = S - A;
+  el.innerHTML = `振込 ${_nyYen(r.b.amount)}${ed.other ? ` − 売掛以外 ${_nyYen(ed.other)}` : ''} ＋ 協賛金 ${_nyYen(ed.kyo)} ＋ 手数料 ${_nyYen(ed.fee)} ＝ <b>入金 ${_nyYen(A)}</b>　／　選んだ請求 <b>${_nyYen(S)}</b><br>` +
+    (rest === 0 ? '<span style="color:#2e7d32;font-weight:700;">✅ ぴったり</span>'
+      : rest > 0 ? `<span style="color:#f57c00;font-weight:700;">一部入金：残り ${_nyYen(rest)}円は次の入金を待ちます</span>`
+      : `<span style="color:#e53935;font-weight:700;">選んだ請求より ${_nyYen(-rest)}円多い</span><span style="color:var(--text-muted);">（前金・入金が先のときはこのまま決めてよい。売掛以外のお金なら「売掛以外の額」へ）</span>`);
+}
+async function nyEdSave() {
+  const ed = _ny.ed; const r = _ny.rows[ed.i]; if (!ed || !r) return;
+  if (!ed.none && !ed.code) { alert('得意先を選んでください'); return; }
+  if (!ed.none && ed.other >= r.b.amount) { alert('売掛以外の額が振込額以上です'); return; }
+  const list = ((_ny._cap && _ny._cap.open) || {})[ed.code] || [];
+  const at = new Date().toISOString(), by = _nyUser();
+  const dec = ed.none ? { none: true, note: ed.note, by, at }
+    : { code: ed.code, sel: list.filter(x => ed.sel.has(x.ym)).map(x => x.ym), kyo: ed.kyo, fee: ed.fee, other: ed.other, note: ed.note, by, at };
+  const gkey = r.b.gkey, meigi = r.b.meigi, add = !ed.none && ed.addMeigi && meigi;
+  const ok = await _nySave(d => { d.dec[gkey] = dec; if (add) d.meigi[meigi] = [ed.code]; });
+  if (ok) { _ny.open = null; _ny.ed = null; renderNyukin(); }
+}
+async function nyEdReset() {
+  const r = _ny.rows[_ny.ed.i]; const gkey = r.b.gkey;
+  if (!confirm('人が決めた内容を消して、自動の当て方に戻しますか？（名義表に足した名義はそのまま）')) return;
+  const ok = await _nySave(d => { delete d.dec[gkey]; });
+  if (ok) { _ny.open = null; _ny.ed = null; renderNyukin(); }
+}
+function nyEdClose() { _ny.open = null; _ny.ed = null; renderNyukin(); }
+function _nyEditor(r, cap) {
+  const ed = _ny.ed; const open = (cap && cap.open) || null;
+  const codes = new Set();
+  (r.codes || []).forEach(c => codes.add(c));
+  if (open) Object.keys(open).forEach(c => { if (open[c].length) codes.add(c); });
+  Object.values(_ny.zan).forEach(z => Object.keys(z).forEach(c => codes.add(c)));
+  (typeof torihikiData !== 'undefined' ? torihikiData : []).forEach(t => { const c = String(t.yayoiCode || '').trim(); if (/^\d{14}$/.test(c)) codes.add(c); });
+  const first = (r.codes || []);
+  const opt = c => `<option value="${c}" ${c === ed.code ? 'selected' : ''}>${_nyEsc(_nyNameOf(c))}（${c}）</option>`;
+  const rest = [...codes].filter(c => !first.includes(c)).sort((a, b) => _nyNameOf(a).localeCompare(_nyNameOf(b), 'ja'));
+  const list = (open && ed.code) ? (open[ed.code] || []) : [];
+  const inp = (k, label) => `<label style="font-size:12px;">${label} <input type="text" inputmode="numeric" value="${ed[k] || 0}" oninput="nyEdNum('${k}',this.value)" style="width:110px;padding:4px 6px;text-align:right;"></label>`;
+  const showAdd = ed.code && !(r.codes || []).length && r.b.meigi;
+  return `<div class="card" style="margin:4px 0 8px;border-left:4px solid #1e88e5;padding:10px 14px;font-size:13px;">
+    <div style="font-weight:900;margin-bottom:8px;">${r.b.date.slice(5).replace('-', '/')}　${_nyEsc(r.b.meigi) || '（名義なし）'}　振込 ${_nyYen(r.b.amount)} を直す</div>
+    <label style="font-size:12px;display:flex;align-items:center;gap:2px;cursor:pointer;"><input type="checkbox" style="width:auto;margin:0 4px 0 0;vertical-align:middle;" ${ed.none ? 'checked' : ''} onchange="nyEdNone(this.checked)"> 売掛の入金ではない（弥生の入金伝票に出さない）</label>
+    ${ed.none ? '' : `
+    <div style="margin-top:8px;">得意先：<select onchange="nyEdCode(this.value)" style="max-width:100%;padding:4px;"><option value="">（選んでください）</option>
+      ${first.length ? `<optgroup label="この名義の得意先">${first.map(opt).join('')}</optgroup>` : ''}<optgroup label="ほかの得意先">${rest.map(opt).join('')}</optgroup></select></div>
+    ${showAdd ? `<label style="font-size:12px;display:flex;align-items:center;gap:2px;margin-top:4px;cursor:pointer;"><input type="checkbox" style="width:auto;margin:0 4px 0 0;vertical-align:middle;" ${ed.addMeigi ? 'checked' : ''} onchange="_ny.ed.addMeigi=this.checked"> この名義「${_nyEsc(r.b.meigi)}」を名義表に足す（次から自動でこの得意先にする）</label>` : ''}
+    <div style="margin-top:8px;">当てる請求（この入金の前に、まだ入金の無いもの・古い順。いくつでも選べます）：</div>
+    <div style="margin:4px 0 0 8px;display:flex;flex-wrap:wrap;gap:4px;">${!open ? `<span style="color:var(--text-muted);">${cap ? cap.ym : ''} の売掛残高一覧表が無いので選べません</span>`
+      : !ed.code ? '<span style="color:var(--text-muted);">得意先を選ぶと出ます</span>'
+      : list.length ? list.map(x => `<label style="display:inline-flex;align-items:center;margin-right:14px;font-size:13px;cursor:pointer;"><input type="checkbox" style="width:auto;margin:0 4px 0 0;vertical-align:middle;" ${ed.sel.has(x.ym) ? 'checked' : ''} onchange="nyEdSel('${x.ym}',this.checked)"> ${_nyYmLabel(x.ym)} ${_nyYen(x.amt)}</label>`).join('')
+      : '<span style="color:var(--text-muted);">まだ入金の無い請求はありません（前金・入金が先なら請求を選ばずに決めてよい）</span>'}</div>
+    <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:8px;">${inp('kyo', '協賛金')}${inp('fee', '振込手数料')}${inp('other', '売掛以外の額')}</div>
+    <div id="nyEdCalc" style="margin-top:8px;font-size:12px;line-height:1.7;"></div>`}
+    <div style="margin-top:8px;"><label style="font-size:12px;">メモ <input type="text" value="${_nyEsc(ed.note)}" oninput="_ny.ed.note=this.value" placeholder="例：棟匠 ○○邸分" style="width:60%;padding:4px 6px;"></label></div>
+    <div style="display:flex;gap:8px;margin-top:10px;">
+      <button class="btn btn-primary btn-sm" onclick="nyEdSave()">これで決める</button>
+      ${r.dec ? '<button class="btn btn-secondary btn-sm" onclick="nyEdReset()">自動に戻す</button>' : ''}
+      <button class="btn btn-secondary btn-sm" onclick="nyEdClose()">閉じる</button>
+    </div>
+  </div>`;
 }
 
 function renderNyukin() {
   const fe = document.getElementById('nyFiles'); const body = document.getElementById('nyBody');
   if (!fe || !body) return;
-  fe.innerHTML = `<div>🏦 明細：${_ny.bankFiles.length ? _ny.bankFiles.map(_nyEsc).join('<br>　　　') : '<span style="color:var(--text-muted);">まだありません</span>'}</div>
+  if (!_ny.loaded) {
+    fe.innerHTML = ''; body.innerHTML = `<div style="color:var(--text-muted);font-size:13px;">${_ny.loadErr ? '⚠️ ' + _nyEsc(_ny.loadErr) : '読み込み中…'}</div>`;
+    if (!_ny.loading && !_ny.loadErr) {
+      _ny.loading = _nyLoad().catch(e => { console.warn('[入金] 読み込みに失敗', e); _ny.loadErr = '入金のデータを読み込めませんでした。通信を確認して、開き直してください。'; })
+        .finally(() => { _ny.loading = null; renderNyukin(); });
+    }
+    return;
+  }
+  fe.innerHTML = `${_ny.mem ? '<div style="color:#f57c00;">⚠️ サーバーにつながっていないので、保存しません（この画面の中だけ）</div>' : ''}
+    <div>🏦 明細：${_ny.bankFiles.length ? _ny.bankFiles.map(_nyEsc).join('<br>　　　') : '<span style="color:var(--text-muted);">まだありません</span>'}</div>
     <div style="margin-top:4px;">📒 残高表：${_ny.zanFiles.length ? _ny.zanFiles.map(z => `${z.ym}（${_nyEsc(z.name)}・${z.n}件）`).join('、') : '<span style="color:var(--text-muted);">まだありません</span>'}</div>`;
-  if (!_ny.bank.length) { body.innerHTML = ''; return; }
-  const rows = _nyCompute();
-  const cnt = k => rows.filter(r => r.st === k).length;
+  if (!Object.keys(_ny.bank).length) { body.innerHTML = ''; _ny.rows = []; return; }
+  const { rows, cap } = _nyCompute(_ny.open);
+  _ny.rows = rows; _ny._cap = cap;
+  if (_ny.open && !rows.some(r => r.b.gkey === _ny.open)) { _ny.open = null; _ny.ed = null; }
+  const cnt = (...ks) => rows.filter(r => ks.includes(r.st)).length;
   const sum = rows.filter(r => r.st !== 'out').reduce((a, r) => a + r.b.amount, 0);
-  const tile = (label, n, color) => `<div style="flex:1;min-width:110px;background:var(--surface2);border-radius:8px;padding:8px 10px;"><div style="font-size:11px;color:var(--text-muted);">${label}</div><div style="font-size:20px;font-weight:900;color:${color};">${n}件</div></div>`;
-  const ST = { ok: ['決まった', '#2e7d32'], warn: ['確認して', '#f57c00'], ng: ['名義が無い', '#e53935'], nozan: ['残高表が無い', '#757575'], out: ['対象外', '#757575'] };
-  const show = rows.filter(r => _ny.filter === 'all' || (_ny.filter === 'todo' && r.st !== 'ok' && r.st !== 'out'));
-  const nameOf = code => { if (!code) return ''; for (const ym of Object.keys(_ny.zan).sort().reverse()) { const z = _ny.zan[ym][code]; if (z) return z.name; } const t = _nyTorihiki(code); return t ? t.name : code; };
-  const tr = r => {
+  const tile = (label, n, color, sub) => `<div style="flex:1;min-width:110px;background:var(--surface2);border-radius:8px;padding:8px 10px;"><div style="font-size:11px;color:var(--text-muted);">${label}</div><div style="font-size:20px;font-weight:900;color:${color};">${n}件</div>${sub ? `<div style="font-size:10px;color:var(--text-muted);">${sub}</div>` : ''}</div>`;
+  const ST = { ok: ['決まった', '#2e7d32'], man: ['人が決めた', '#1e88e5'], warn: ['確認して', '#f57c00'], ng: ['名義が無い', '#e53935'], nozan: ['残高表が無い', '#757575'], out: ['対象外', '#757575'], none: ['売掛以外', '#757575'] };
+  const tr = (r, i) => {
     const [lab, col] = ST[r.st];
-    const diff = r.inv.length ? r.X - r.b.amount - r.kyo - r.fee : null;
-    const cust = r.code ? `${_nyEsc(nameOf(r.code))}<br><span style="font-size:10px;color:var(--text-muted);">${r.code}</span>` : (r.codes && r.codes.length > 1 ? `<span style="color:#f57c00;">${r.codes.map(c => _nyEsc(nameOf(c))).join('／')}</span>` : '<span style="color:var(--text-muted);">？</span>');
-    const inv = r.inv.length ? r.inv.map(x => `${_nyEsc(x.ym.replace(/^\d{4}-0?/, '').replace('以前', '月以前'))}${x.ym.includes('以前') ? '' : '月'} ${_nyYen(x.amt)}`).join('<br>') : '—';
-    const bg = r.st === 'warn' ? 'background:rgba(245,124,0,0.08);' : r.st === 'ng' ? 'background:rgba(229,57,53,0.08);' : '';
-    return `<tr style="${bg}border-top:1px solid var(--border);">
+    const S = r.inv.reduce((a, x) => a + x.amt, 0);
+    const rest = r.inv.length ? S - (r.b.amount - r.other + r.kyo + r.fee) : null;
+    const showMoney = ['ok', 'man', 'warn'].includes(r.st);
+    const cust = r.code ? `${_nyEsc(_nyNameOf(r.code))}<br><span style="font-size:10px;color:var(--text-muted);">${r.code}</span>`
+      : (r.codes && r.codes.length > 1 ? `<span style="color:#f57c00;">${r.codes.map(c => _nyEsc(_nyNameOf(c))).join('／')}</span>` : '<span style="color:var(--text-muted);">？</span>');
+    const inv = r.inv.length ? r.inv.map(x => `${_nyYmLabel(x.ym)} ${_nyYen(x.amt)}`).join('<br>') : '—';
+    const bg = _ny.open === r.b.gkey ? 'background:rgba(30,136,229,0.10);' : r.st === 'warn' ? 'background:rgba(245,124,0,0.08);' : r.st === 'ng' ? 'background:rgba(229,57,53,0.08);' : '';
+    const clickable = r.st !== 'out';
+    let html = `<tr style="${bg}border-top:1px solid var(--border);${clickable ? 'cursor:pointer;' : ''}" ${clickable ? `onclick="nyOpenEdit(${i})" title="押すと直せます"` : ''}>
       <td style="padding:6px 4px;white-space:nowrap;">${r.b.date.slice(5).replace('-', '/')}</td>
       <td style="padding:6px 4px;">${_nyEsc(r.b.meigi) || '<span style="color:var(--text-muted);">（名義なし）</span>'}<div style="font-size:12px;">→ ${cust}</div></td>
-      <td style="padding:6px 4px;text-align:right;font-family:'DM Mono',monospace;">${_nyYen(r.b.amount)}${r.b.parts.length > 1 ? `<div style="font-size:10px;color:var(--text-muted);">${r.b.parts.map(_nyYen).join('＋')}</div>` : ''}</td>
+      <td style="padding:6px 4px;text-align:right;font-family:'DM Mono',monospace;">${_nyYen(r.b.amount)}${r.b.parts.length > 1 ? `<div style="font-size:10px;color:var(--text-muted);">${r.b.parts.map(_nyYen).join('＋')}</div>` : ''}${r.other ? `<div style="font-size:10px;color:var(--text-muted);">うち売掛以外 ${_nyYen(r.other)}</div>` : ''}</td>
       <td style="padding:6px 4px;font-size:12px;">${inv}</td>
-      <td style="padding:6px 4px;text-align:right;font-family:'DM Mono',monospace;">${r.st === 'ok' || r.st === 'warn' ? _nyYen(r.kyo) : ''}${r.est != null ? `<div style="font-size:10px;color:var(--text-muted);">目安 ${_nyYen(r.est)}</div>` : ''}</td>
-      <td style="padding:6px 4px;text-align:right;font-family:'DM Mono',monospace;">${r.st === 'ok' || r.st === 'warn' ? _nyYen(r.fee) : ''}</td>
-      <td style="padding:6px 4px;text-align:right;font-family:'DM Mono',monospace;${diff ? 'color:#f57c00;font-weight:700;' : ''}">${diff == null ? '' : _nyYen(diff)}</td>
+      <td style="padding:6px 4px;text-align:right;font-family:'DM Mono',monospace;">${showMoney ? _nyYen(r.kyo) : ''}${r.est != null ? `<div style="font-size:10px;color:var(--text-muted);">目安 ${_nyYen(r.est)}</div>` : ''}</td>
+      <td style="padding:6px 4px;text-align:right;font-family:'DM Mono',monospace;">${showMoney ? _nyYen(r.fee) : ''}</td>
+      <td style="padding:6px 4px;text-align:right;font-family:'DM Mono',monospace;${rest ? 'color:#f57c00;font-weight:700;' : ''}">${rest == null ? '' : _nyYen(rest)}</td>
       <td style="padding:6px 4px;"><span style="display:inline-block;padding:1px 8px;border-radius:9px;background:${col};color:#fff;font-size:11px;font-weight:700;white-space:nowrap;">${lab}</span>${r.why ? `<div style="font-size:10px;color:var(--text-muted);margin-top:2px;">${_nyEsc(r.why)}</div>` : ''}</td>
     </tr>`;
+    if (_ny.open === r.b.gkey && _ny.ed) html += `<tr><td colspan="8" style="padding:0 4px;">${_nyEditor(r, cap)}</td></tr>`;
+    return html;
   };
+  const show = rows.map((r, i) => [r, i]).filter(([r]) => _ny.filter === 'all' || _ny.open === r.b.gkey || (_ny.filter === 'todo' && ['warn', 'ng', 'nozan'].includes(r.st)));
   body.innerHTML = `
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
-      ${tile('振込入金（合計 ' + _nyYen(sum) + '円）', rows.length - cnt('out'), 'var(--text)')}${tile('決まった', cnt('ok'), '#2e7d32')}${tile('確認して', cnt('warn'), '#f57c00')}${tile('名義が無い', cnt('ng'), '#e53935')}${cnt('nozan') ? tile('残高表が無い', cnt('nozan'), '#757575') : ''}
+      ${tile('振込入金（合計 ' + _nyYen(sum) + '円）', rows.length - cnt('out'), 'var(--text)')}${tile('決まった', cnt('ok', 'man'), '#2e7d32', cnt('man') ? `うち人が決めた ${cnt('man')}件` : '')}${tile('確認して', cnt('warn'), '#f57c00')}${tile('名義が無い', cnt('ng'), '#e53935')}${cnt('nozan') ? tile('残高表が無い', cnt('nozan'), '#757575') : ''}${cnt('none') ? tile('売掛以外', cnt('none'), '#757575') : ''}
     </div>
-    <div style="display:flex;gap:6px;margin-bottom:8px;">
+    <div style="display:flex;gap:6px;margin-bottom:8px;align-items:center;flex-wrap:wrap;">
       <button class="btn ${_ny.filter === 'all' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="nySetFilter('all')">全部</button>
       <button class="btn ${_ny.filter === 'todo' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="nySetFilter('todo')">確認が要るものだけ</button>
+      <span style="font-size:11px;color:var(--text-muted);">行を押すと、得意先・請求・協賛金・手数料を直せます</span>
     </div>
     <div class="card" style="padding:6px 10px;overflow-x:auto;">
       <table style="width:100%;border-collapse:collapse;font-size:13px;">
-        <tr style="font-size:11px;color:var(--text-muted);text-align:left;"><th style="padding:4px;">入金日</th><th style="padding:4px;">振込名義 → 得意先</th><th style="padding:4px;text-align:right;">振込</th><th style="padding:4px;">当てた請求</th><th style="padding:4px;text-align:right;">協賛金</th><th style="padding:4px;text-align:right;">手数料</th><th style="padding:4px;text-align:right;">差</th><th style="padding:4px;">状態</th></tr>
-        ${show.map(tr).join('') || '<tr><td colspan="8" style="padding:10px;color:var(--text-muted);">確認が要るものはありません</td></tr>'}
+        <tr style="font-size:11px;color:var(--text-muted);text-align:left;"><th style="padding:4px;">入金日</th><th style="padding:4px;">振込名義 → 得意先</th><th style="padding:4px;text-align:right;">振込</th><th style="padding:4px;">当てた請求</th><th style="padding:4px;text-align:right;">協賛金</th><th style="padding:4px;text-align:right;">手数料</th><th style="padding:4px;text-align:right;">残り</th><th style="padding:4px;">状態</th></tr>
+        ${show.map(([r, i]) => tr(r, i)).join('') || '<tr><td colspan="8" style="padding:10px;color:var(--text-muted);">確認が要るものはありません</td></tr>'}
       </table>
     </div>
     <div style="font-size:11px;color:var(--text-muted);margin-top:6px;line-height:1.6;">
       ・当てた請求：その月の初めに入金の無い売上（売掛残高一覧表の前月残を前の月の売上から割り当てたもの）から、古い月→どれか1か月→2〜3か月の合計の順に探します。<br>
-      ・協賛金の目安：取引先管理の「協賛金（％）」から計算（税込・税抜の近いほう）。手数料は差の残り。差：請求 −（振込＋協賛金＋手数料）。
+      ・協賛金の目安：取引先管理の「協賛金（％）」から計算（税込・税抜の近いほう）。手数料は差の残り。残り：当てた請求 −（振込 − 売掛以外 ＋ 協賛金 ＋ 手数料）。プラスは一部入金の残り、マイナスは請求より多い分。
     </div>`;
+  if (_ny.ed && !_ny.ed.none) _nyEdCalc();
 }
 
 // 🧾 請求・入金タブの中の切り替え（2026-12-15-01）
@@ -17261,7 +17429,7 @@ function switchSeikyuTab(tab) {
   document.getElementById('seikyuTabAlert').className = tab === 'alert' ? 'btn btn-primary' : 'btn btn-secondary';
   document.getElementById('seikyuTabNyukin').className = tab === 'nyukin' ? 'btn btn-primary' : 'btn btn-secondary';
   if (tab === 'alert') renderBillingAlert();
-  if (tab === 'nyukin') renderNyukin();
+  if (tab === 'nyukin') { _ny.loaded = false; _ny.loadErr = ''; renderNyukin(); } // 開くたびにサーバーから読み直す（ほかの人が決めた分も見えるように）
 }
 
 function switchUriageTab(tab) {
