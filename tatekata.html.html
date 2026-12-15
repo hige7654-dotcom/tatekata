@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-15-04';
+const BUILD_VERSION = '2026-12-15-05';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -17459,8 +17459,7 @@ function renderNyukin() {
   const { rows, cap } = _nyCompute(_ny.open);
   _ny.rows = rows; _ny._cap = cap;
   if (_ny.open && !rows.some(r => r.b.gkey === _ny.open)) { _ny.open = null; _ny.ed = null; }
-  const cnt = (...ks) => rows.filter(r => ks.includes(r.st)).length;
-  const sum = rows.filter(r => r.st !== 'out').reduce((a, r) => a + r.b.amount, 0);
+
   const tile = (label, n, color, sub) => `<div style="flex:1;min-width:110px;background:var(--surface2);border-radius:8px;padding:8px 10px;"><div style="font-size:11px;color:var(--text-muted);">${label}</div><div style="font-size:20px;font-weight:900;color:${color};">${n}件</div>${sub ? `<div style="font-size:10px;color:var(--text-muted);">${sub}</div>` : ''}</div>`;
   const ST = { ok: ['決まった', '#2e7d32'], man: ['人が決めた', '#1e88e5'], warn: ['確認して', '#f57c00'], ng: ['名義が無い', '#e53935'], nozan: ['残高表が無い', '#757575'], out: ['対象外', '#757575'], none: ['売掛以外', '#757575'] };
   const tr = (r, i) => {
@@ -17487,10 +17486,20 @@ function renderNyukin() {
     if (_ny.open === r.b.gkey && _ny.ed) html += `<tr><td colspan="8" style="padding:0 4px;">${_nyEditor(r, cap)}</td></tr>`;
     return html;
   };
-  const show = rows.map((r, i) => [r, i]).filter(([r]) => _ny.filter === 'all' || _ny.open === r.b.gkey || (_ny.filter === 'todo' && ['warn', 'ng', 'nozan'].includes(r.st)));
+  // 【2026-12-15-05】入金の月で絞る（下のCSVの月と同じ _ny.outYm）。タイルの件数も選んだ月の分
+  const inYm = r => !_ny.outYm || r.b.date.startsWith(_ny.outYm);
+  const yms = [...new Set(rows.map(r => r.b.date.slice(0, 7)))].sort();
+  const mrows = rows.filter(inYm);
+  const show = rows.map((r, i) => [r, i]).filter(([r]) => inYm(r) && (_ny.filter === 'all' || _ny.open === r.b.gkey || (_ny.filter === 'todo' && ['warn', 'ng', 'nozan'].includes(r.st))));
+  const cnt = (...ks) => mrows.filter(r => ks.includes(r.st)).length;
+  const sum = mrows.filter(r => r.st !== 'out').reduce((a, r) => a + r.b.amount, 0);
   body.innerHTML = `
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;font-size:13px;">
+      入金の月：<select onchange="nySetOutYm(this.value)" style="padding:4px;width:auto;"><option value="">すべて</option>${yms.map(y => `<option value="${y}" ${_ny.outYm === y ? 'selected' : ''}>${y}</option>`).join('')}</select>
+      <span style="font-size:11px;color:var(--text-muted);">一覧・件数・下のCSVがこの月に絞られます</span>
+    </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
-      ${tile('振込入金（合計 ' + _nyYen(sum) + '円）', rows.length - cnt('out'), 'var(--text)')}${tile('決まった', cnt('ok', 'man'), '#2e7d32', cnt('man') ? `うち人が決めた ${cnt('man')}件` : '')}${tile('確認して', cnt('warn'), '#f57c00')}${tile('名義が無い', cnt('ng'), '#e53935')}${cnt('nozan') ? tile('残高表が無い', cnt('nozan'), '#757575') : ''}${cnt('none') ? tile('売掛以外', cnt('none'), '#757575') : ''}
+      ${tile('振込入金（合計 ' + _nyYen(sum) + '円）', mrows.length - cnt('out'), 'var(--text)')}${tile('決まった', cnt('ok', 'man'), '#2e7d32', cnt('man') ? `うち人が決めた ${cnt('man')}件` : '')}${tile('確認して', cnt('warn'), '#f57c00')}${tile('名義が無い', cnt('ng'), '#e53935')}${cnt('nozan') ? tile('残高表が無い', cnt('nozan'), '#757575') : ''}${cnt('none') ? tile('売掛以外', cnt('none'), '#757575') : ''}
     </div>
     <div style="display:flex;gap:6px;margin-bottom:8px;align-items:center;flex-wrap:wrap;">
       <button class="btn ${_ny.filter === 'all' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="nySetFilter('all')">全部</button>
