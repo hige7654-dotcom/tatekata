@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-14-04';
+const BUILD_VERSION = '2026-12-15-01';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -824,7 +824,8 @@ firebase.initializeApp({
   <div class="tab active" onclick="switchTab('calendar')">📅 カレンダー</div>
   <div class="tab" onclick="switchTab('bukken')">🏠 物件一覧</div>
   <div class="tab" onclick="switchTab('shokunin')">👷 社員管理</div>
-  <div class="tab" onclick="switchTab('uriage')">💴 売上・請求・物件管理</div>
+  <div class="tab" onclick="switchTab('uriage')">💴 売上・物件管理</div>
+  <div class="tab" onclick="switchTab('seikyu')">🧾 請求・入金 <span id="uriageTabAlertBadge" style="display:none;min-width:18px;padding:0 5px;border-radius:9px;color:#fff;font-size:11px;font-weight:900;line-height:18px;"></span></div>
   <div class="tab" onclick="switchTab('master')">⚙️ 物件登録</div>
   <div class="tab" onclick="switchTab('torihiki')">🏢 取引先管理</div>
   <div class="tab" onclick="switchTab('kyouryoku')">🤝 協力店管理</div>
@@ -1497,7 +1498,6 @@ firebase.initializeApp({
     <button id="uriageTabShokunin" class="btn btn-secondary" style="flex:1;padding:7px;" onclick="switchUriageTab('shokunin')">👷 社員別</button>
     <button id="uriageTabCustom" class="btn btn-secondary" style="flex:1;padding:7px;" onclick="switchUriageTab('custom')">🗓️ 期間指定</button>
     <button id="uriageTabKeireki" class="btn btn-secondary" style="flex:1;padding:7px;" onclick="switchUriageTab('keireki')">📜 工事経歴書</button>
-    <button id="uriageTabAlert" class="btn btn-secondary" style="flex:1;padding:7px;" onclick="switchUriageTab('alert')">🔔 請求アラート <span id="uriageTabAlertBadge" style="display:none;min-width:18px;padding:0 5px;border-radius:9px;color:#fff;font-size:11px;font-weight:900;line-height:18px;"></span></button>
 
   </div>
 
@@ -1786,18 +1786,6 @@ firebase.initializeApp({
     </div>
   </div>
 
-  <!-- ===== 請求アラートビュー（フェーズ1：通常物件・表示のみ） ===== -->
-  <div id="uriageViewAlert" style="display:none;">
-    <div class="card" style="border-left:4px solid #f57c00;margin-bottom:12px;">
-      <div style="font-size:15px;font-weight:900;color:#f57c00;margin-bottom:4px;">🔔 請求アラート（売上依頼・請求依頼のやること）</div>
-      <div style="font-size:11px;color:var(--text-muted);line-height:1.6;">
-        取引先の締め日ごとに、売上依頼・請求依頼の時期が来たものを表示します。<br>
-        月末締め：月末に売上依頼・請求依頼。20日締めなど：20日に請求依頼（前月21日〜当月20日の完工分）と売上依頼（1日〜20日の完工分）、月末に売上依頼（21日〜月末の完工分）。
-      </div>
-    </div>
-    <div id="billingAlertBody"></div>
-  </div>
-
   <!-- ===== 工事経歴書ビュー（建設業許可 年次提出書類・様式第二号） ===== -->
   <div id="uriageViewKeireki" style="display:none;">
     <div class="card" style="border-left:4px solid #8d6e63;margin-bottom:12px;">
@@ -1931,6 +1919,35 @@ firebase.initializeApp({
 </div>
 
 <!-- ===== 物件登録ページ ===== -->
+<!-- ===== 🧾 請求・入金（2026-12-15-01：請求アラートを「売上・物件管理」から移した） ===== -->
+<div id="page-seikyu" class="page">
+  <div class="section-title">🧾 請求・入金</div>
+  <div style="display:flex;gap:4px;margin-bottom:12px;background:var(--surface2);border-radius:8px;padding:4px;">
+    <button id="seikyuTabAlert" class="btn btn-primary" style="flex:1;padding:7px;" onclick="switchSeikyuTab('alert')">🔔 請求アラート</button>
+    <button id="seikyuTabNyukin" class="btn btn-secondary" style="flex:1;padding:7px;" onclick="switchSeikyuTab('nyukin')">💰 入金（弥生）</button>
+  </div>
+
+  <!-- ===== 請求アラートビュー（フェーズ1：通常物件・表示のみ） ===== -->
+  <div id="uriageViewAlert" style="display:none;">
+    <div class="card" style="border-left:4px solid #f57c00;margin-bottom:12px;">
+      <div style="font-size:15px;font-weight:900;color:#f57c00;margin-bottom:4px;">🔔 請求アラート（売上依頼・請求依頼のやること）</div>
+      <div style="font-size:11px;color:var(--text-muted);line-height:1.6;">
+        取引先の締め日ごとに、売上依頼・請求依頼の時期が来たものを表示します。<br>
+        月末締め：月末に売上依頼・請求依頼。20日締めなど：20日に請求依頼（前月21日〜当月20日の完工分）と売上依頼（1日〜20日の完工分）、月末に売上依頼（21日〜月末の完工分）。
+      </div>
+    </div>
+    <div id="billingAlertBody"></div>
+  </div>
+
+  <!-- ===== 入金（弥生）ビュー（まだ空） ===== -->
+  <div id="seikyuViewNyukin" style="display:none;">
+    <div class="card" style="border-left:4px solid #2e7d32;">
+      <div style="font-size:15px;font-weight:900;color:#2e7d32;margin-bottom:4px;">💰 入金（弥生）</div>
+      <div style="font-size:12px;color:var(--text-muted);line-height:1.6;">準備中です。銀行の明細と弥生の売掛残高一覧表から、弥生の入金伝票を作る画面をここに作ります。</div>
+    </div>
+  </div>
+</div>
+
 <div id="page-master" class="page">
   <div class="section-title">⚙️ 物件登録</div>
 
@@ -6736,7 +6753,7 @@ function switchTab(tab) {
   document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   // 【バグ修正⑥】event.currentTargetへの依存を排除。タブ要素をtab名から特定する
-  const tabNames = ['calendar','bukken','shokunin','uriage','master','torihiki','kyouryoku','backup','mitsumori','accounts'];
+  const tabNames = ['calendar','bukken','shokunin','uriage','seikyu','master','torihiki','kyouryoku','backup','mitsumori','accounts'];
   const tabIdx = tabNames.indexOf(tab);
   const tabEls = document.querySelectorAll('.tab');
   if (tabIdx >= 0 && tabEls[tabIdx]) tabEls[tabIdx].classList.add('active');
@@ -6765,6 +6782,7 @@ function switchTab(tab) {
     if (uriageTab === 'month') { renderUriageMonth(); }
     else { renderUriage(); if (uriageTab === 'hanki') renderUriageHanki(); }
   }
+  if (tab === 'seikyu') switchSeikyuTab(seikyuTab);
   if (tab === 'master') {
     renderMasterList(); updateTantoSelects();
     const sonotaCb = document.getElementById('m_sonota_mode');
@@ -8988,7 +9006,7 @@ let _masterIsYoyaku = false; // カレンダーから来た場合の戻り先日
 function switchTabDirect(tab, dateStr, isYoyaku) {
   document.querySelectorAll('.tab').forEach((t, i) => {
     t.classList.remove('active');
-    if (['calendar','bukken','shokunin','uriage','master'][i] === tab) t.classList.add('active');
+    if (['calendar','bukken','shokunin','uriage','seikyu','master'][i] === tab) t.classList.add('active');
   });
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   document.getElementById('page-' + tab).classList.add('active');
@@ -16935,9 +16953,20 @@ function renderBillingAlert() {
 // アラート画面を開いていれば再描画し、開いていなければ件数バッジだけ更新する
 function _billingAlertRefreshHook() {
   try {
-    if (typeof uriageTab !== 'undefined' && uriageTab === 'alert' && document.getElementById('uriageViewAlert')?.style.display !== 'none') renderBillingAlert();
+    if (seikyuTab === 'alert' && document.getElementById('page-seikyu')?.classList.contains('active')) renderBillingAlert();
     else _updateBillingAlertBadge();
   } catch (e) { console.warn('[請求アラート] 再描画エラー', e); }
+}
+
+// 🧾 請求・入金タブの中の切り替え（2026-12-15-01）
+var seikyuTab = 'alert'; // var：読み込み途中で参照されても止まらないように
+function switchSeikyuTab(tab) {
+  seikyuTab = tab;
+  document.getElementById('uriageViewAlert').style.display = tab === 'alert' ? 'block' : 'none';
+  document.getElementById('seikyuViewNyukin').style.display = tab === 'nyukin' ? 'block' : 'none';
+  document.getElementById('seikyuTabAlert').className = tab === 'alert' ? 'btn btn-primary' : 'btn btn-secondary';
+  document.getElementById('seikyuTabNyukin').className = tab === 'nyukin' ? 'btn btn-primary' : 'btn btn-secondary';
+  if (tab === 'alert') renderBillingAlert();
 }
 
 function switchUriageTab(tab) {
@@ -16955,11 +16984,10 @@ function switchUriageTab(tab) {
   document.getElementById('uriageViewShokunin').style.display = tab === 'shokunin' ? 'block' : 'none';
   document.getElementById('uriageViewCustom').style.display = tab === 'custom' ? 'block' : 'none';
   document.getElementById('uriageViewKeireki').style.display = tab === 'keireki' ? 'block' : 'none';
-  document.getElementById('uriageViewAlert').style.display = tab === 'alert' ? 'block' : 'none';
   // 社員別・工事経歴書タブでは売上調整セクションを非表示
   const chouseiSec = document.getElementById('chouseiSection');
   if (chouseiSec) chouseiSec.style.display = (tab === 'shokunin' || tab === 'keireki' || tab === 'alert') ? 'none' : '';
-  ['uriageTabYear','uriageTabHanki','uriageTabMonth','uriageTabShokunin','uriageTabCustom','uriageTabKeireki','uriageTabAlert'].forEach(id => {
+  ['uriageTabYear','uriageTabHanki','uriageTabMonth','uriageTabShokunin','uriageTabCustom','uriageTabKeireki'].forEach(id => {
     const tabKey = id.replace('uriageTab','').toLowerCase();
     document.getElementById(id).className = tab === tabKey ? 'btn btn-primary' : 'btn btn-secondary';
     document.getElementById(id).style.flex = '1';
