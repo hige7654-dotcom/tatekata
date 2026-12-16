@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-16-01';
+const BUILD_VERSION = '2026-12-16-02';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -1903,6 +1903,13 @@ firebase.initializeApp({
           <div>
             <label>理由・メモ</label>
             <input type="text" id="chousei_memo" placeholder="例：4月分 田中GH 請求額誤り訂正" style="width:100%;background:var(--surface2);border:1px solid var(--border);border-radius:6px;color:var(--text);padding:8px 10px;font-size:13px;">
+          </div>
+        </div>
+        <div class="form-row single">
+          <div>
+            <label>完工日（任意）</label>
+            <input type="date" id="chousei_done_date" style="width:auto;min-width:170px;background:var(--surface2);border:1px solid var(--border);border-radius:6px;color:var(--text);padding:8px 10px;font-size:13px;">
+            <div style="font-size:11px;color:var(--text-muted);margin-top:3px;">請求アラートの締め・請求書・弥生用CSVの伝票日付に使います。空欄なら計上月の末日。15日・20日締めの取引先は入れてください（入れないと1回あとの締めになります）</div>
           </div>
         </div>
         <div style="display:flex;gap:8px;margin-top:8px;">
@@ -13440,6 +13447,7 @@ function toggleChouseiForm() {
     setMonthPickerValue('chousei_taisho_month', lastMonth);
     document.getElementById('chousei_amount').value = '';
     document.getElementById('chousei_memo').value = '';
+    if (document.getElementById('chousei_done_date')) document.getElementById('chousei_done_date').value = '';
     _chouseiMtSetLink(null);
     _chouseiMtEditMode = false;
   }
@@ -13452,6 +13460,7 @@ function addChousei() {
   const taishoMonth = document.getElementById('chousei_taisho_month').value;
   const memo = document.getElementById('chousei_memo').value.trim();
   const kaisha = document.getElementById('chousei_kaisha')?.value || 'TWW';
+  const doneDate = document.getElementById('chousei_done_date')?.value || ''; // 【2026-12-16-02】完工日（任意）
 
   if (!torihiki) { showToast('⚠️ 取引先を選択してください', true); return; }
   if (isNaN(amount) || amount === 0) { showToast('⚠️ 調整金額を入力してください', true); return; }
@@ -13463,6 +13472,7 @@ function addChousei() {
     id: Date.now(),
     torihiki, amount, keijoMonth, taishoMonth, memo, kaisha,
     ...(mtId ? { mtId } : {}),
+    ...(doneDate ? { doneDate } : {}),
     createdAt: new Date().toISOString(),
   });
   saveChousei();
@@ -13687,6 +13697,7 @@ function renderChouseiList(filterMonth) {
         <div style="font-size:13px;font-weight:900;color:var(--accent2);">${c.torihiki} <span style="font-size:10px;font-weight:700;color:var(--text-muted);border:1px solid var(--border);border-radius:4px;padding:1px 5px;margin-left:4px;">${c.kaisha || 'TWW'}</span></div>
         <div style="font-size:11px;color:var(--text-muted);margin-top:2px;">
           📅 計上：${ky}年${parseInt(km)}月　→　対象：${ty}年${parseInt(tm)}月
+          ${c.doneDate ? `　🏁 完工：${parseInt(c.doneDate.slice(5, 7))}/${parseInt(c.doneDate.slice(8))}` : ''}
           ${c.memo ? `　📝 ${c.memo}` : ''}
           ${c.mtId ? `　🔗 見積り：${_chouseiMtShort(c.mtId)}` : ''}
         </div>
@@ -13753,6 +13764,7 @@ function openChouseiEdit(id) {
   setMonthPickerValue('chousei_keijo_month', c.keijoMonth);
   setMonthPickerValue('chousei_taisho_month', c.taishoMonth);
   document.getElementById('chousei_memo').value = c.memo || '';
+  if (document.getElementById('chousei_done_date')) document.getElementById('chousei_done_date').value = c.doneDate || '';
   if (document.getElementById('chousei_kaisha')) document.getElementById('chousei_kaisha').value = c.kaisha || 'TWW';
   _chouseiMtSetLink(_chouseiMtOf(c.mtId), c.mtId);
   _chouseiMtEditMode = true; // 編集中は見積りを選んでも中身を変えない（つなげるだけ）
@@ -13770,6 +13782,7 @@ function updateChousei(id) {
   const taishoMonth = document.getElementById('chousei_taisho_month').value;
   const memo = document.getElementById('chousei_memo').value.trim();
   const kaisha = document.getElementById('chousei_kaisha')?.value || 'TWW';
+  const doneDate = document.getElementById('chousei_done_date')?.value || ''; // 【2026-12-16-02】完工日（任意）
   if (!torihiki) { showToast('⚠️ 取引先を選択してください', true); return; }
   if (isNaN(amount) || amount === 0) { showToast('⚠️ 調整金額を入力してください', true); return; }
   if (!keijoMonth || !taishoMonth) { showToast('⚠️ 月を入力してください', true); return; }
@@ -13777,6 +13790,7 @@ function updateChousei(id) {
   if (idx < 0) return;
   const mtId = _chouseiMtReadForm();
   chouseiData[idx] = { ...chouseiData[idx], torihiki, amount, keijoMonth, taishoMonth, memo, kaisha, mtId: mtId || null };
+  if (doneDate) chouseiData[idx].doneDate = doneDate; else delete chouseiData[idx].doneDate;
   saveChousei();
   const mtWon = _chouseiMtApplyWon(mtId);
   // フォームをリセット
@@ -15734,7 +15748,8 @@ function _baCollectJobs(minDone) {
     const amt = parseInt(c.amount) || 0;
     if (amt === 0) return;
     const [yy, mm] = c.keijoMonth.split('-').map(Number);
-    const done = `${c.keijoMonth}-${String(_baLastDay(yy, mm)).padStart(2, '0')}`;
+    // 【2026-12-16-02】完工日が入っていればその日（15日・20日締めの取引先で、月末にすると1回あとの締めに回っていた。富士住建 12/2・12/8）。空欄なら計上月の末日
+    const done = /^\d{4}-\d{2}-\d{2}$/.test(c.doneDate || '') ? c.doneDate : `${c.keijoMonth}-${String(_baLastDay(yy, mm)).padStart(2, '0')}`;
     if (minDone && done < minDone) return;
     const stS = c.seikyu ? (c.seikyu.state || 'done') : null;
     const stU = c.uriage ? (c.uriage.state || 'done') : null;
