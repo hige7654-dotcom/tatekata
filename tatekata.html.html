@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-17-01';
+const BUILD_VERSION = '2026-12-18-01';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -3984,7 +3984,7 @@ async function _mtLoadAll() {
   if (!_db) return [];
   // 【パフォーマンス最適化】今日の物件データと同じ手法：前回のカーソルをlocalStorageに
   // 保存しておき、次回起動時（F5含む）は「前回から変わった分だけ」を読み込む。
-  const cache = _loadLocalCache(MT_COLLECTION);
+  const cache = await _loadLocalCache(MT_COLLECTION);
   if (cache && Array.isArray(cache.data) && cache.cursor) {
     const cursorTs = firebase.firestore.Timestamp.fromMillis(cache.cursor);
     let arr = cache.data;
@@ -4203,7 +4203,7 @@ async function _syncDayShardedTable(tableKey, currentObj, changedKeys) {
 async function _loadDaySharded(tableKey) {
   if (!_db) return null;
   try {
-    const cache = _loadLocalCache(tableKey);
+    const cache = await _loadLocalCache(tableKey);
     // 【バグ修正】削除記録は30日で消えるため、それより古いキャッシュから差分読み込みすると
     // その間に削除されたデータが残ったままになる。25日以上前のキャッシュは使わず全件取得する。
     const _cacheFresh = cache && cache.cursor && (Date.now() - cache.cursor < 1000 * 60 * 60 * 24 * 25);
@@ -4484,7 +4484,7 @@ const _monthShardSaveInFlight = {};
 async function _loadMonthSharded(tableKey) {
   if (!_db) return null;
   try {
-    const cache = _loadLocalCache(tableKey + '_bymonth');
+    const cache = await _loadLocalCache(tableKey + '_bymonth');
     if (cache && cache.data && typeof cache.data === 'object' && cache.cursor) {
       const cursorTs = firebase.firestore.Timestamp.fromMillis(cache.cursor);
       const obj = cache.data;
@@ -4679,28 +4679,104 @@ async function migrateToMonthSharded() {
 // 次回起動時（F5含む）は、まずこの保存済みデータを土台にして、
 // 「前回から変わった分だけ」をFirestoreに問い合わせる差分読み込みに切り替える。
 // これにより、開き直すたびに毎回コレクション全件を読み直していたコストを大幅に削減できる。
+// 【2026-12-18-01】控えの置き場所を localStorage から IndexedDB（データベース名 tsas_cache）に移した。
+// localStorage は全部で約520万文字しか入らず、物件・見積り・休みの控えで満杯になっていた。満杯だと
+// Firestore が保存の途中で止まり（複数タブの連携に localStorage を使うため）、その後の保存が全部
+// 「INTERNAL ASSERTION FAILED … データが消える可能性があるため、この操作をやり直してください」で失敗する。
+// IndexedDB が使えないブラウザでは Firestore も localStorage を使わないので、従来どおり localStorage に置く。
 function _localCacheKey(tableKey) { return `_lc_${tableKey}`; }
-function _saveLocalCache(tableKey, dataObj, cursorMillis) {
-  try {
-    localStorage.setItem(_localCacheKey(tableKey), JSON.stringify({ data: dataObj, cursor: cursorMillis || null, savedAt: Date.now() }));
-  } catch (e) {
-    // 容量オーバーなどは無視（キャッシュが使えないだけで、今まで通りの動作にフォールバックする）
-  }
+let _lcDbPromise = null;
+function _lcWithTimeout(promise, ms) {
+  let t;
+  return Promise.race([
+    promise,
+    new Promise((_, rej) => { t = setTimeout(() => rej(new Error('timeout')), ms); }),
+  ]).finally(() => clearTimeout(t));
 }
-function _loadLocalCache(tableKey) {
+// 控え用のデータベースを開く。使えないときは null
+function _lcOpen() {
+  if (!_lcDbPromise) {
+    _lcDbPromise = _lcWithTimeout(new Promise((resolve, reject) => {
+      const req = indexedDB.open('tsas_cache', 1);
+      req.onupgradeneeded = () => { req.result.createObjectStore('lc'); };
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onversionchange = () => db.close();
+        resolve(db);
+      };
+      req.onerror = () => reject(req.error);
+    }), 5000).catch(e => {
+      console.warn('[控え] IndexedDBを使えないため、従来の場所を使います', e);
+      return null;
+    });
+  }
+  return _lcDbPromise;
+}
+function _lcPut(db, key, str) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('lc', 'readwrite');
+    tx.objectStore('lc').put(str, key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+function _lcGet(db, key) {
+  return new Promise((resolve, reject) => {
+    const req = db.transaction('lc', 'readonly').objectStore('lc').get(key);
+    req.onsuccess = () => resolve(req.result || null);
+    req.onerror = () => reject(req.error);
+  });
+}
+function _saveLocalCache(tableKey, dataObj, cursorMillis) {
+  let str;
   try {
-    const raw = localStorage.getItem(_localCacheKey(tableKey));
+    // 中身とカーソルは、呼ばれた時点のものを1つの文字列にして保存する（後から変わっても混ざらない）
+    str = JSON.stringify({ data: dataObj, cursor: cursorMillis || null, savedAt: Date.now() });
+  } catch (e) { return; }
+  const key = _localCacheKey(tableKey);
+  _lcOpen().then(db => {
+    if (db) return _lcPut(db, key, str);
+    localStorage.setItem(key, str);
+  }).catch(() => {
+    // 保存できないときは無視（次回の起動で、前の控えからの差分か全件を読むだけ）
+  });
+}
+async function _loadLocalCache(tableKey) {
+  const key = _localCacheKey(tableKey);
+  try {
+    const db = await _lcOpen();
+    const raw = db ? await _lcWithTimeout(_lcGet(db, key), 5000) : localStorage.getItem(key);
     if (!raw) return null;
     return JSON.parse(raw);
   } catch (e) {
     return null;
   }
 }
+// 起動時：localStorage に残っている古い控え（_lc_…）を IndexedDB に移して、localStorage を空ける。
+// 移せたことを確かめてから消す。控え以外のキーは触らない。Firestore が localStorage を使い始める前に行う
+async function _migrateLocalCache() {
+  try {
+    const keys = Object.keys(localStorage).filter(k => k.startsWith('_lc_'));
+    if (!keys.length) return;
+    const db = await _lcOpen();
+    if (!db) return;
+    for (const key of keys) {
+      const raw = localStorage.getItem(key);
+      const at = str => { try { return JSON.parse(str).savedAt || 0; } catch (e) { return -1; } };
+      const cur = await _lcGet(db, key);
+      if (raw && at(raw) >= 0 && (!cur || at(raw) > at(cur))) await _lcPut(db, key, raw);
+      localStorage.removeItem(key);
+    }
+  } catch (e) {
+    console.warn('[控え] 古い控えを移せませんでした（次回の起動でもう一度行います）', e);
+  }
+}
 
 async function _loadRecordArray(tableKey) {
   if (!_db) return null;
   try {
-    const cache = _loadLocalCache(tableKey);
+    const cache = await _loadLocalCache(tableKey);
     if (cache && Array.isArray(cache.data) && cache.cursor) {
       // 【差分読み込み】前回のカーソル以降に変わったレコードだけを取得する
       const cursorTs = firebase.firestore.Timestamp.fromMillis(cache.cursor);
@@ -5086,6 +5162,9 @@ async function _startApp() {
   // undefined のフィールドはエラーにせず自動的に無視（保存しない）よう設定することで、
   // 今後この種のコードが増えても同じ事故が起きないようにする。
   _db.settings({ ignoreUndefinedProperties: true });
+
+  // 【2026-12-18-01】古い控えを移して localStorage を空ける（満杯だと保存に失敗するため。enablePersistence より前に行う）
+  await _lcWithTimeout(_migrateLocalCache(), 15000).catch(() => {});
 
   // 【パフォーマンス最適化⑤】オフラインキャッシュ（IndexedDB）を有効化。
   // 一度取得したドキュメントをブラウザ内に保存しておき、変化が無ければ
