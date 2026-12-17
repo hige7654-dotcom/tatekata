@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-18-03';
+const BUILD_VERSION = '2026-12-18-04';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -2472,7 +2472,7 @@ firebase.initializeApp({
 
   <div class="section-title" style="margin-top:16px;">📋 取引先一覧</div>
   <div style="display:flex;gap:8px;margin-bottom:10px;">
-    <input type="text" id="torihikiSearch" placeholder="🔍 取引先名・担当者で検索..." oninput="renderTorihikiList()" style="flex:1;">
+    <input type="text" id="torihikiSearch" placeholder="🔍 取引先名・担当者で検索..." oninput="_torihikiSearchLater()" style="flex:1;">
     <button class="btn btn-secondary" style="padding:7px 12px;font-size:12px;white-space:nowrap;" onclick="document.getElementById('yayoiFileInput').click()" title="弥生の得意先リスト（Excel／CSV）から請求先・与信・締め日・支払サイトを読み込む">📥 弥生の得意先リストを読み込む</button>
     <input type="file" id="yayoiFileInput" accept=".xlsx,.xls,.csv" style="display:none;" onchange="onYayoiFileSelected(this)">
     <button class="btn btn-secondary" style="padding:7px 12px;font-size:12px;white-space:nowrap;" onclick="exportYayoiTokuisakiCsv('ARK')" title="弥生コードのある取引先から、ARKの弥生（弥生販売27）に取り込む得意先台帳のCSVを作る">📤 弥生の得意先台帳CSV（ARK）</button>
@@ -3693,6 +3693,29 @@ window.addEventListener('unhandledrejection', (ev) => {
     if (!_issueIgnored(text)) _logIssue('js_rejection', text);
   } catch (_) {}
 });
+// 【2026-12-18-04】画面が1秒以上止まったとき（Chrome・Edgeの longtask）。原因を探すための記録。
+// サーバーからの読み取りは無し。書き込みは、画面を表示しているときに1秒以上止まった場合だけ、1回の起動で5件まで
+let _slowLogCount = 0;
+let _lastClickInfo = null;
+document.addEventListener('click', (ev) => {
+  try {
+    const el = ev.target && ev.target.closest ? ev.target.closest('button,a,[onclick],input,select,label,td,div') : null;
+    const txt = el ? String(el.innerText || el.value || el.id || '').replace(/\s+/g, ' ').trim().slice(0, 30) : '';
+    _lastClickInfo = { txt, at: Date.now() };
+  } catch (_) {}
+}, true);
+try {
+  new PerformanceObserver((list) => {
+    list.getEntries().forEach((e) => {
+      if (e.duration < 1000 || _slowLogCount >= 5 || document.visibilityState !== 'visible') return;
+      _slowLogCount++;
+      const now = Date.now();
+      const click = _lastClickInfo && now - _lastClickInfo.at < 10000 ? `直前の操作「${_lastClickInfo.txt}」(${Math.round((now - _lastClickInfo.at) / 1000)}秒前)` : '直前の操作なし';
+      const poll = window._pollStartedAt && now - window._pollStartedAt < 10000 ? `取り込み開始から${Math.round((now - window._pollStartedAt) / 1000)}秒` : '取り込みなし';
+      _logIssue('slow', `${Math.round(e.duration)}ms / ${click} / ${poll}`);
+    });
+  }).observe({ type: 'longtask' });
+} catch (_) {}
 // 裏で出ている警告・エラー（console.warn / console.error）
 ['warn', 'error'].forEach(level => {
   const orig = console[level];
@@ -5488,6 +5511,7 @@ async function _startApp() {
   let _pollCycleCount = 0;
   async function _pollFirestore(forceAll) {
     if (!_db) return;
+    window._pollStartedAt = Date.now(); // 【2026-12-18-04】画面が止まったときの記録用（時刻を覚えるだけ）
     let changed = false;
     _pollCycleCount++;
     const shouldPollMaster = forceAll || (_pollCycleCount % 10 === 0);
@@ -20814,7 +20838,14 @@ function _yoshinCardHtml(t, ysMap) {
     </details>` : ''}`);
 }
 
+// 【2026-12-18-04】取引先の検索：1文字ごとに一覧全体を描き直さず、打つ手が0.25秒止まってから描く
+let _torihikiSearchTimer = null;
+function _torihikiSearchLater() {
+  clearTimeout(_torihikiSearchTimer);
+  _torihikiSearchTimer = setTimeout(renderTorihikiList, 250);
+}
 function renderTorihikiList() {
+  clearTimeout(_torihikiSearchTimer);
   const el = document.getElementById('torihikiList');
   if (!el) return;
   const q = (document.getElementById('torihikiSearch')?.value || '').trim().toLowerCase();
@@ -20822,9 +20853,16 @@ function renderTorihikiList() {
   const sortMode = document.getElementById('torihikiSort')?.value || 'name';
 
   // 表示にもソートにも同じ値を使うため、先にまとめて算出しておく
+  // 【2026-12-18-04】物件実績は、取引先ごとに全物件を見直さず、1回まとめて数える（数え方・結果は同じ）
+  const _bkCount = new Map();
+  getBD().forEach(b => {
+    let st = _bkCount.get(b.torihiki);
+    if (!st) { st = new Set(); _bkCount.set(b.torihiki, st); }
+    st.add(String(b.groupId || b.id));
+  });
   let list = torihikiData.map(t => ({
     ...t,
-    _bukkenCount: new Set(getBD().filter(b => b.torihiki === t.name).map(b => String(b.groupId || b.id))).size,
+    _bukkenCount: _bkCount.has(t.name) ? _bkCount.get(t.name).size : 0,
     // 【一覧専用】前金対応（＝与信は申請したが枠がもらえなかった状態）は未確認扱いにしない
     _yoshinNotSet: !t.yoshin && !t.zenkin,
   }));
