@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-18-02';
+const BUILD_VERSION = '2026-12-18-03';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -23723,7 +23723,7 @@ function openMitsumoriCopy(id) {
   m.bukkenLink = '';
   m.date = new Date().toISOString().slice(0, 10);
   m.kojiStart = ''; m.kojiEnd = '';
-  m.seikyuNo = ''; m.seikyuDate = ''; m.shiharaiKigen = ''; m.seikyuMemo = ''; delete m.seikyuZenkin; delete m.tesuryoChumon;
+  m.seikyuNo = ''; m.seikyuDate = ''; m.shiharaiKigen = ''; m.seikyuMemo = ''; delete m.seikyuZenkin; delete m.tesuryoChumon; delete m.yakkan;
   m.genkaNinzuu = ''; m.genkaSonota = '';
   const renamed = new Map(MT_COMMENT_RENAMED);
   const cm = [];
@@ -23892,6 +23892,10 @@ function renderMitsumoriModal(m) {
         <label style="display:flex;align-items:center;gap:6px;margin-top:8px;font-size:12px;cursor:pointer;">
           <input type="checkbox" id="mt_tesuryoChumon" data-new="${m.id ? '' : '1'}" ${_mtTesuryoDefault(m) ? 'checked' : ''} style="width:16px;height:16px;">
           注文書・注文請書に「振込手数料は注文者の負担とする。」を入れる
+        </label>
+        <label style="display:flex;align-items:center;gap:6px;margin-top:6px;font-size:12px;cursor:pointer;">
+          <input type="checkbox" id="mt_yakkan" data-new="${m.id ? '' : '1'}" data-ver="${m.yakkan || ''}" ${_mtYakkanDefault(m) ? 'checked' : ''} style="width:16px;height:16px;">
+          注文書・注文請書に工事請負約款を入れる<span style="font-size:10px;color:var(--text-muted);">TWW⇔ARKの見積りは最初からチェックなし（基本契約書があるため）</span>
         </label>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -24766,6 +24770,9 @@ function onMtTorihikiChange() {
   // 【2026-12-18-02】新しい見積り：選んだ取引先が「振込手数料こちら負担」なら、手数料の文のチェックを外す
   const _tc = document.getElementById('mt_tesuryoChumon');
   if (_tc && _tc.dataset.new) _tc.checked = _mtTesuryoDefault({ id: null, torihiki: document.getElementById('mt_torihiki')?.value || '' });
+  // 【2026-12-18-03】新しい見積り：TWW⇔ARKの見積りなら約款のチェックを外す
+  const _yk = document.getElementById('mt_yakkan');
+  if (_yk && _yk.dataset.new) _yk.checked = _mtYakkanDefault({ id: null, torihiki: document.getElementById('mt_torihiki')?.value || '' });
   const t = document.getElementById('mt_torihiki')?.value;
   const tanka = getMtTanka(t);
   const ukeEl = document.getElementById('mt_ukeTanka');
@@ -25822,6 +25829,7 @@ function saveMitsumoriForm(id, type) {
     seikyuNo: document.getElementById('mt_seikyuNo')?.value.trim() || '',
     seikyuDate: document.getElementById('mt_seikyuDate')?.value || '',
     shiharaiKigen: document.getElementById('mt_shiharaiKigen')?.value || '',
+    yakkan: (() => { const el = document.getElementById('mt_yakkan'); if (!el || !el.checked) return 0; return Number(el.dataset.ver) || MT_YAKKAN_LATEST; })(), // 【2026-12-18-03】約款の版（0＝入れない）
     tesuryoChumon: !!document.getElementById('mt_tesuryoChumon')?.checked, // 【2026-12-18-02】注文書・注文請書の振込手数料の文
     memo: document.getElementById('mt_memo')?.value.trim() || '',
     seikyuMemo: document.getElementById('mt_seikyuMemo')?.value.trim() || '',
@@ -26702,6 +26710,53 @@ function _mtTesuryoDefault(m) {
   const tr = m.torihiki ? _baTorihikiRec(m.torihiki) : null;
   return !(tr && tr.seikyusaki && tr.seikyusaki.fee === 'self');
 }
+// 【2026-12-18-03】注文書・注文請書の工事請負約款。見積りごとに版（m.yakkan）を保存し、その版の文を印刷する
+// （約款を直すときは版を足す。前の版で交わした注文書を刷り直しても内容が変わらないように、今ある版の文は変えない）
+const MT_YAKKAN = {
+  1: [
+    ["第1条（総則）", "甲及び乙は、信義を守り、誠実にこの契約を履行する。乙は、自らの責任で作業員を配置・管理し、工事を完成させる。"],
+    ["第2条（施工しない日・時間帯）", "工事を施工しない日又は時間帯は、本書に記載がないときは定めないものとする。"],
+    ["第3条（工事の変更・中止）", "甲は、必要があるときは、工事内容の変更、着手の延期又は工事の全部若しくは一部の中止を乙に申し出ることができる。この場合の工期及び請負代金は、甲乙協議して定める。甲の都合による変更・延期・中止により乙に生じた損害は甲が負担し、その額は本書の特記事項（キャンセル料等）により、定めがないときは甲乙協議して定める。"],
+    ["第4条（不可抗力）", "天災その他甲乙いずれの責めにも帰さない事由により工期内に施工できないときは、乙は工期の延長を求めることができる。これにより生じた損害の負担及びその額は、甲乙協議して定める。"],
+    ["第5条（価格等の変動）", "工期内に資材・労務の価格等に著しい変動が生じ、請負代金が不適当となったときは、甲又は乙は請負代金又は工事内容の変更を求めることができる。変更の額は、変動を示す資料をもとに甲乙協議して定める。"],
+    ["第6条（第三者への損害）", "工事の施工により第三者に損害を与えたときは、乙がその賠償を負担する。ただし、甲の責めに帰すべき事由によるものは甲の負担とする。"],
+    ["第7条（支給材料・貸与品）", "甲が資材を支給し又は機械を貸与するときは、その品目・数量・引渡しの方法を本書に記載する。記載がないときは甲乙協議して定める。"],
+    ["第8条（検査・引渡し）", "乙は工事を完了したときは甲に通知し、甲は通知を受けた日から14日以内に乙の立会いのもと検査を行う。検査に合格したとき、工事の引渡しがあったものとする。"],
+    ["第9条（支払）", "甲は、本書の支払条件により請負代金を支払う。前金払・出来高払は、本書に定めがあるときに限る。代金の振込手数料は甲の負担とし、代金から差し引かないものとする。"],
+    ["第10条（契約不適合）", "引き渡した工事に契約の内容に適合しない部分があるときは、甲は相当の期間を定めて乙に補修を求めることができる。甲は、不適合を知った時から1年以内、かつ引渡しから1年以内に乙に通知しなければならない。ただし、乙の故意又は重大な過失によるときはこの限りでない。"],
+    ["第11条（遅延損害金）", "乙の責めに帰すべき事由により工期内に完成しないときは、甲は遅延日数1日につき請負代金の1000分の1の違約金を請求できる。甲が支払を遅延したときは、乙は遅延日数1日につき支払遅延額の1000分の1の遅延利息を請求できる。"],
+    ["第12条（紛争の解決）", "この契約について甲乙協議が整わないときは、建設業法による建設工事紛争審査会のあっせん又は調停により解決を図る。訴訟による場合は、宇都宮地方裁判所を第一審の専属的合意管轄裁判所とする。"],
+    ["第13条（反社会的勢力の排除）", "甲及び乙は、自らが暴力団等の反社会的勢力でないことを表明し、相手方がこれに反したときは、催告なくこの契約を解除できる。"],
+    ["第14条（電磁的方法）", "甲及び乙は、本書を電子メール等の電磁的方法により交付することを承諾する。"],
+    ["第15条（協議）", "この約款に定めのない事項又は疑義が生じた事項は、甲乙協議して定める。"]
+  ],
+};
+const MT_YAKKAN_LATEST = 1;
+// 入力画面の最初のチェック：保存した値があればそれ。新しい見積りは入れる（TWW⇔ARKの見積りは基本契約書があるので入れない）。
+// これより前に作った見積りは値が無いので入れない
+function _mtYakkanDefault(m) {
+  if (typeof m.yakkan === 'number') return m.yakkan > 0;
+  if (m.id) return false;
+  return !_mtIsGroupTorihiki(m.torihiki);
+}
+function _mtIsGroupTorihiki(name) {
+  const n = _mtNormName(name);
+  return !!n && ['テクノウッドワークス', 'ARKWORKS', 'アークワークス'].some(k => n.includes(_mtNormName(k)));
+}
+function _mtYakkanLead(m) {
+  return MT_YAKKAN[m.yakkan] ? '<br>本書に記載のない事項は、下記の工事請負約款によります。' : '';
+}
+function _mtYakkanHtml(m) {
+  const arts = MT_YAKKAN[m.yakkan];
+  if (!arts) return '';
+  // 第9条の振込手数料の文は、振込手数料の文のチェックがある見積りだけ（取引先が「こちら負担」なら出さない）
+  const fee = '代金の振込手数料は甲の負担とし、代金から差し引かないものとする。';
+  const body = arts.map(([t, x]) => '<p style="margin:0 0 2px;"><b>' + t + '</b>' + (m.tesuryoChumon === true ? x : x.replace(fee, '')) + '</p>').join('');
+  return '<div style="border:1px solid #999;padding:6px 8px;margin-top:10px;font-size:7.5px;line-height:1.45;color:#222;">'
+    + '<div style="font-weight:bold;font-size:9px;text-align:center;margin-bottom:3px;">工 事 請 負 約 款</div>'
+    + '<div style="margin-bottom:3px;">注文者（以下「甲」）と請負者（以下「乙」）は、本書記載の工事について、本書に記載のない事項はこの約款によるものとする。</div>'
+    + '<div style="column-count:2;column-gap:12px;">' + body + '</div></div>';
+}
 // 注文書・注文請書 共通の「工事概要」ボックス
 function _mtOrderInfoBoxHtml(m, genbaAddress, total) {
   return `
@@ -26734,7 +26789,7 @@ function buildChumonshoPdfHtml(m) {
         <tr>
           <td style="width:60%;vertical-align:bottom;border:none;padding:0 4px 0 0;">
             <div style="font-size:18px;font-weight:bold;border-bottom:2px solid #333;padding-bottom:6px;">${_mtCompanyName(kaisha, true)}　御中</div>
-            <div style="font-size:12px;margin-top:10px;">下記の通り注文いたします。</div>
+            <div style="font-size:12px;margin-top:10px;">下記の通り注文いたします。${_mtYakkanLead(m)}</div>
           </td>
           <td style="width:40%;text-align:right;vertical-align:top;border:none;padding:0;">
           </td>
@@ -26758,7 +26813,7 @@ function buildChumonshoPdfHtml(m) {
         </div>
         ${stampBox}
       </div>
-    </div>
+${_mtYakkanHtml(m)}    </div>
   `;
 }
 
@@ -26780,7 +26835,7 @@ function buildUkeoshoPdfHtml(m) {
           <td style="width:60%;vertical-align:bottom;border:none;padding:0 4px 0 0;">
             <div style="font-size:18px;font-weight:bold;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${m.torihiki||''}</div>
             <div style="font-size:16px;font-weight:bold;border-bottom:2px solid #333;padding-bottom:6px;margin-top:2px;">${m.aiteTanto || '　　　　　　　様'}</div>
-            <div style="font-size:12px;margin-top:8px;">下記の通り注文をお請けいたします。</div>
+            <div style="font-size:12px;margin-top:8px;">下記の通り注文をお請けいたします。${_mtYakkanLead(m)}</div>
           </td>
           <td style="width:40%;text-align:right;vertical-align:top;border:none;padding:0;">
           </td>
@@ -26800,7 +26855,7 @@ function buildUkeoshoPdfHtml(m) {
       <div style="text-align:right;margin-top:16px;padding-right:4px;">
         ${_mtIssuerSealHtml(kaisha, _mtCompanyName(kaisha, false), m.tanto ? '担当　' + m.tanto : '', true)}
       </div>
-    </div>
+${_mtYakkanHtml(m)}    </div>
   `;
 }
 
