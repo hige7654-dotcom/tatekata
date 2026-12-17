@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-18-01';
+const BUILD_VERSION = '2026-12-18-02';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -23723,7 +23723,7 @@ function openMitsumoriCopy(id) {
   m.bukkenLink = '';
   m.date = new Date().toISOString().slice(0, 10);
   m.kojiStart = ''; m.kojiEnd = '';
-  m.seikyuNo = ''; m.seikyuDate = ''; m.shiharaiKigen = ''; m.seikyuMemo = ''; delete m.seikyuZenkin;
+  m.seikyuNo = ''; m.seikyuDate = ''; m.shiharaiKigen = ''; m.seikyuMemo = ''; delete m.seikyuZenkin; delete m.tesuryoChumon;
   m.genkaNinzuu = ''; m.genkaSonota = '';
   const renamed = new Map(MT_COMMENT_RENAMED);
   const cm = [];
@@ -23889,6 +23889,10 @@ function renderMitsumoriModal(m) {
       <div style="margin-bottom:8px;">
         <label style="font-size:11px;color:var(--text-muted);">支払条件</label>
         <input type="text" id="mt_shiharai" value="${m.shiharai != null ? m.shiharai : '現金振込'}" placeholder="例：工事完了月の翌月末日までに貴社規定に基づき現金にて支払う" style="width:100%;margin-top:3px;padding:7px 8px;background:var(--surface);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:12px;box-sizing:border-box;">
+        <label style="display:flex;align-items:center;gap:6px;margin-top:8px;font-size:12px;cursor:pointer;">
+          <input type="checkbox" id="mt_tesuryoChumon" data-new="${m.id ? '' : '1'}" ${_mtTesuryoDefault(m) ? 'checked' : ''} style="width:16px;height:16px;">
+          注文書・注文請書に「振込手数料は注文者の負担とする。」を入れる
+        </label>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
         <div style="flex:1;min-width:110px;">
@@ -24759,6 +24763,9 @@ function renderMtRekkaaList() {
 
 // --- 取引先変更時に単価を自動セット ---
 function onMtTorihikiChange() {
+  // 【2026-12-18-02】新しい見積り：選んだ取引先が「振込手数料こちら負担」なら、手数料の文のチェックを外す
+  const _tc = document.getElementById('mt_tesuryoChumon');
+  if (_tc && _tc.dataset.new) _tc.checked = _mtTesuryoDefault({ id: null, torihiki: document.getElementById('mt_torihiki')?.value || '' });
   const t = document.getElementById('mt_torihiki')?.value;
   const tanka = getMtTanka(t);
   const ukeEl = document.getElementById('mt_ukeTanka');
@@ -25815,6 +25822,7 @@ function saveMitsumoriForm(id, type) {
     seikyuNo: document.getElementById('mt_seikyuNo')?.value.trim() || '',
     seikyuDate: document.getElementById('mt_seikyuDate')?.value || '',
     shiharaiKigen: document.getElementById('mt_shiharaiKigen')?.value || '',
+    tesuryoChumon: !!document.getElementById('mt_tesuryoChumon')?.checked, // 【2026-12-18-02】注文書・注文請書の振込手数料の文
     memo: document.getElementById('mt_memo')?.value.trim() || '',
     seikyuMemo: document.getElementById('mt_seikyuMemo')?.value.trim() || '',
     seikyuZenkin: document.getElementById('mt_seikyuZenkin') ? document.getElementById('mt_seikyuZenkin').checked : undefined, // 【2026-12-12-07】
@@ -26685,6 +26693,15 @@ function buildMitsumoriPdfHtml(m, opts) {
   `;
 }
 
+// 【2026-12-18-02】注文書・注文請書の「振込手数料は注文者の負担とする。」（見積りごとに tesuryoChumon で保存）
+// 入力画面の最初のチェック：保存した値があればそれ。新しい見積りは入れる（取引先が「こちら負担」なら入れない）。
+// これより前に作った見積りは値が無いので入れない（取り交わした書類を刷り直しても内容が変わらないように）
+function _mtTesuryoDefault(m) {
+  if (typeof m.tesuryoChumon === 'boolean') return m.tesuryoChumon;
+  if (m.id) return false;
+  const tr = m.torihiki ? _baTorihikiRec(m.torihiki) : null;
+  return !(tr && tr.seikyusaki && tr.seikyusaki.fee === 'self');
+}
 // 注文書・注文請書 共通の「工事概要」ボックス
 function _mtOrderInfoBoxHtml(m, genbaAddress, total) {
   return `
@@ -26693,7 +26710,7 @@ function _mtOrderInfoBoxHtml(m, genbaAddress, total) {
         <tr><td style="border:1px solid #999;background:#f4f4f4;padding:7px 10px;font-weight:bold;">工事場所</td><td style="border:1px solid #999;padding:7px 10px;" colspan="3">${genbaAddress||'別途通知'}</td></tr>
         <tr><td style="border:1px solid #999;background:#f4f4f4;padding:7px 10px;font-weight:bold;">工　　期</td><td style="border:1px solid #999;padding:7px 10px;" colspan="3">${_mtKojiStr(m)}</td></tr>
         <tr><td style="border:1px solid #999;background:#f4f4f4;padding:7px 10px;font-weight:bold;">請負代金額</td><td style="border:1px solid #999;padding:7px 10px;font-weight:bold;font-size:15px;" colspan="3">¥${total.toLocaleString()}－（消費税込）</td></tr>
-        <tr><td style="border:1px solid #999;background:#f4f4f4;padding:7px 10px;font-weight:bold;">支払条件</td><td style="border:1px solid #999;padding:7px 10px;" colspan="3">${m.shiharai || '別途協議のうえ決定'}</td></tr>
+        <tr><td style="border:1px solid #999;background:#f4f4f4;padding:7px 10px;font-weight:bold;">支払条件</td><td style="border:1px solid #999;padding:7px 10px;" colspan="3">${m.shiharai || '別途協議のうえ決定'}${m.tesuryoChumon === true ? '<br>振込手数料は注文者の負担とする。' : ''}</td></tr>
       </table>`;
 }
 
