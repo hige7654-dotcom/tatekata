@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-16-02';
+const BUILD_VERSION = '2026-12-17-01';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -26722,6 +26722,9 @@ function buildSeikyushoPdfHtml(m) {
   const tax = Math.round(subtotal * 0.1);
   const total = subtotal + tax;
   const zenkin = _mtSeikyuZenkin(m);
+  // 【2026-12-17-01】振込手数料は相手負担の一文（弥生の請求明細書と同じ文）。取引先管理の振込手数料が「こちら負担」の取引先には出さない
+  const trFee = m.torihiki ? _baTorihikiRec(m.torihiki) : null;
+  const feeNote = (trFee && trFee.seikyusaki && trFee.seikyusaki.fee === 'self') ? '' : '<div style="font-size:12px;color:#333;margin:-6px 0 14px;">※振込手数料は貴社にてご負担くださいますようお願い申し上げます</div>';
   const kaisha = _mtKaishaOf(m);
   // 請求書には見積り段階の注意事項（有効期限・キャンセル料など）は載せない。請求書専用の備考のみ表示する
   const seikyuMemoHtml = m.seikyuMemo ? '<p>' + m.seikyuMemo.replace(/\n/g,'<br>') + '</p>' : '';
@@ -26768,6 +26771,7 @@ function buildSeikyushoPdfHtml(m) {
       ${_mtLinesTableHtml(lines, kaisha)}
       ${_mtTotalsTableHtml(subtotal, tax, total)}
       ${bankBox}
+      ${feeNote}
 
       ${seikyuMemoHtml ? `
       <div style="border:1px solid #bbb;padding:12px 14px;font-size:12px;color:#444;line-height:1.8;">
