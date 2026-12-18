@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-18-06';
+const BUILD_VERSION = '2026-12-18-08';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -3812,7 +3812,8 @@ async function _fbSave(key, value) {
       const currentServerStr = await _fbGetValueStr(key);
       if (currentServerStr && currentServerStr !== baseline) {
         // 休み設定は日付×社員ID単位で自動マージできるので、衝突扱いにせず両方の変更を統合する
-        if (key === 'tatekata_rest') {
+        // 【2026-12-18-07】取引先の単価（取引先×項目）も同じ形なので、同じ方法で統合する
+        if (key === 'tatekata_rest' || key === 'tatekata_mitsumori_tanka') {
           try {
             const merged = _mergeRestData(JSON.parse(baseline), value, JSON.parse(currentServerStr));
             const mergedStr = JSON.stringify(merged);
@@ -3820,10 +3821,10 @@ async function _fbSave(key, value) {
             cloudStorage._lastServerStr[key] = mergedStr;
             cloudStorage._cache[key] = mergedStr;
             await _applyCloudUpdate(key, merged);
-            console.info('[自動マージ] tatekata_rest を他の人の変更と統合して保存しました');
+            console.info(`[自動マージ] ${key} を他の人の変更と統合して保存しました`);
             return;
           } catch (mergeErr) {
-            console.warn('[自動マージ失敗] tatekata_rest', mergeErr);
+            console.warn('[自動マージ失敗] ' + key, mergeErr);
             // マージに失敗した場合のみ、従来通り安全側に倒して保存を中止する
           }
         }
@@ -23296,6 +23297,10 @@ function _mtFilteredList() {
 }
 
 function renderMitsumoriList() {
+  // 【2026-12-18-08】見積りの画面を開いていないときは描かない（582件で約1.5万個の部品になり、ほかの画面が引っかかるため）。
+  // 見積りのタブを開いたときに switchTab が必ずここを呼ぶので、開けば最新の内容で描かれる
+  const _mtPage = document.getElementById('page-mitsumori');
+  if (_mtPage && !_mtPage.classList.contains('active')) return;
   Object.keys(YY_CONF).forEach(k => _yyEnsureLoaded(k, renderMitsumoriList)); // 【2026-12-12-03】［📤 弥生］の出力済の印（最初の1回だけ読む）【07】TWWも
   // --- プルダウン選択肢の更新 ---
   const selT = document.getElementById('mtFilter_torihiki');
