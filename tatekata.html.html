@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-18-05';
+const BUILD_VERSION = '2026-12-18-06';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -3972,7 +3972,7 @@ function _mtDocRef(id) {
 
 // 見積り1件を個別ドキュメントとして保存（新規・更新共通）
 async function _mtSaveOne(rec) {
-  if (!_db || !rec || rec.id == null) return;
+  if (!_db || !rec || rec.id == null) return false; // 【2026-12-18-06】保存できたら true・失敗したら false を返す
   const _k = String(rec.id); // 【2026-12-18-05】保存中の目印
   _mtSaveSeq++;
   _mtSaveLastSeq[_k] = _mtSaveSeq;
@@ -3982,14 +3982,34 @@ async function _mtSaveOne(rec) {
       ...rec,
       _updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
     });
+    return true;
   } catch (e) {
     console.warn('[見積り個別保存] 失敗:', rec.id, e);
     _logIssue('mt_save_failed', rec.id + ' ' + (rec.torihiki || '') + ' ' + (rec.bukken || '') + ' : ' + (e && (e.message || e)));
     showToast('⚠️ 見積りの保存に失敗しました。通信状態を確認して、もう一度保存してください', true);
+    return false;
   } finally {
     _mtSaveBusy[_k]--;
     if (_mtSaveBusy[_k] <= 0) delete _mtSaveBusy[_k];
   }
+}
+
+// 【2026-12-18-06】入力画面の保存ボタン用：保存の返事を待つ。'ok'＝保存できた／'ng'＝失敗／'slow'＝10秒たっても返事が無い
+// （通信が切れているときは、Firestoreが端末に預かって、通信が戻ると送る。その間は返事が来ない）
+function _mtWaitSave(p, ms) {
+  return Promise.race([
+    Promise.resolve(p).then(ok => ok ? 'ok' : 'ng', () => 'ng'),
+    new Promise(r => setTimeout(() => r('slow'), ms || 10000)),
+  ]);
+}
+// 保存ボタンを「保存中」にする。戻す関数を返す
+function _mtBusyButton(sel) {
+  const btn = document.querySelector(sel);
+  if (!btn) return () => {};
+  const html = btn.innerHTML;
+  btn.disabled = true;
+  btn.innerHTML = '⏳ 保存中…';
+  return () => { btn.disabled = false; btn.innerHTML = html; };
 }
 
 // 見積り1件を個別ドキュメントから削除し、他クライアントに反映させるための削除履歴も残す
@@ -23726,8 +23746,9 @@ function _snRenderLines() {
   const tax = Math.round(sub * 0.1); // 【2026-12-12-07】消費税は四捨五入（弥生の得意先と同じ）
   document.getElementById('sn_totals').innerHTML = `小計 <strong>${formatMoney(sub)}</strong>　消費税 ${formatMoney(tax)}　合計 <strong style="color:var(--accent);font-size:15px;">${formatMoney(sub + tax)}</strong>`;
 }
-function saveShanaiMt() {
+async function saveShanaiMt() {
   const st = window._snState; if (!st) return;
+  if (st._saving) return; // 【2026-12-18-06】二重押し
   const torihiki = document.getElementById('sn_torihiki').value.trim();
   if (!torihiki) { showToast('⚠️ 取引先を入れてください', true); return; }
   const lines = st.lines.filter(l => (l.desc || '').trim() || (parseFloat(l.tanka) || 0) !== 0 || l.date)
@@ -23754,10 +23775,27 @@ function saveShanaiMt() {
   };
   if (old) mitsumoriData[mitsumoriData.indexOf(old)] = rec; else mitsumoriData.push(rec);
   saveMitsumori();
-  _mtSaveOne(rec);
-  closeShanaiMt();
+  // 【2026-12-18-06】保存が終わるまで入力画面を閉じない。失敗したら入力を残す
+  st._saving = true;
+  const restoreBtn = _mtBusyButton('#shanaiMtModal button[onclick^="saveShanaiMt"]');
+  let r;
+  try { r = await _mtWaitSave(_mtSaveOne(rec)); } finally { st._saving = false; restoreBtn(); }
+  const sameModal = window._snState === st;
+  if (r === 'ng') {
+    const i = mitsumoriData.indexOf(rec);
+    if (i >= 0) { if (old) mitsumoriData[i] = old; else mitsumoriData.splice(i, 1); }
+    renderMitsumoriList();
+    showToast(sameModal ? '⚠️ 保存できませんでした。入力はそのまま残しています。通信を確かめて、もう一度［保存］を押してください' : '⚠️ 社内見積りの保存に失敗しました。もう一度開いて入力し直してください', true);
+    return;
+  }
+  if (sameModal) closeShanaiMt();
   renderMitsumoriList();
-  showToast(old ? '✅ 社内見積りを保存しました' : '✅ 社内見積りを保存しました（受注）');
+  if (r === 'slow') {
+    _logIssue('mt_save_slow', rec.id + ' ' + (rec.torihiki || '') + ' ' + (rec.bukken || ''));
+    showToast('⏳ 保存の返事がまだ来ません。通信が戻ると自動で送られます。TSASは閉じずにお待ちください', true);
+  } else {
+    showToast(old ? '✅ 社内見積りを保存しました' : '✅ 社内見積りを保存しました（受注）');
+  }
 }
 
 // --- モーダルを開く ---
@@ -23829,6 +23867,7 @@ function closeMitsumoriModal() {
 
 // --- モーダル内フォームレンダリング ---
 function renderMitsumoriModal(m) {
+  window._mtModalOpenSeq = (window._mtModalOpenSeq || 0) + 1; // 【2026-12-18-06】保存の返事を待つ間に別の見積りを開いたか見分ける
   window._mtCurrentLines = []; // 前に開いた見積りの明細で矛盾チェックしないように（2026-11-26-05）
   const torihikiOptions = torihikiData.map(t => `<option value="${t.name}" ${t.name===m.torihiki?'selected':''}>${t.name}</option>`).join('');
   const tanka = getMtTanka(m.torihiki);
@@ -25857,7 +25896,8 @@ function calcMtGenka() {
 }
 
 // --- 保存 ---
-function saveMitsumoriForm(id, type) {
+async function saveMitsumoriForm(id, type) {
+  if (window._mtFormSaving) return; // 【2026-12-18-06】二重押し
   const torihiki = document.getElementById('mt_torihiki')?.value;
   if (!torihiki) { showToast('⚠️ 取引先を選択してください', true); return; }
   // 【2026-11-26-05】コメントの矛盾は注意だけ（保存はできる）
@@ -25915,17 +25955,38 @@ function saveMitsumoriForm(id, type) {
     status: id ? (mitsumoriData.find(x => x.id === id)?.status || 'draft') : 'draft',
   };
 
+  let prevRec = null;
   if (id) {
     const idx = mitsumoriData.findIndex(x => x.id === id);
-    if (idx >= 0) mitsumoriData[idx] = rec;
+    if (idx >= 0) { prevRec = mitsumoriData[idx]; mitsumoriData[idx] = rec; }
   } else {
     mitsumoriData.push(rec);
   }
   saveMitsumori();
-  _mtSaveOne(rec); // 個別ドキュメント方式にも反映
-  closeMitsumoriModal();
+  // 【2026-12-18-06】保存が終わるまで入力画面を閉じない。失敗したら入力を残す
+  const openSeq = window._mtModalOpenSeq;
+  window._mtFormSaving = true;
+  const restoreBtn = _mtBusyButton('#mitsumoriModal button[onclick^="saveMitsumoriForm"]');
+  let r;
+  try { r = await _mtWaitSave(_mtSaveOne(rec)); } finally { window._mtFormSaving = false; restoreBtn(); }
+  const modalEl = document.getElementById('mitsumoriModal');
+  const sameModal = window._mtModalOpenSeq === openSeq && modalEl && modalEl.style.display !== 'none';
+  if (r === 'ng') {
+    // 画面の一覧を保存前に戻す（新規は取り除く＝もう一度押しても二重にならない）
+    const i = mitsumoriData.indexOf(rec);
+    if (i >= 0) { if (prevRec) mitsumoriData[i] = prevRec; else mitsumoriData.splice(i, 1); }
+    renderMitsumoriList();
+    showToast(sameModal ? '⚠️ 保存できませんでした。入力はそのまま残しています。通信を確かめて、もう一度［保存］を押してください' : '⚠️ 見積りの保存に失敗しました。もう一度開いて入力し直してください', true);
+    return;
+  }
+  if (sameModal) closeMitsumoriModal();
   renderMitsumoriList();
-  showToast('✅ 見積りを保存しました');
+  if (r === 'slow') {
+    _logIssue('mt_save_slow', rec.id + ' ' + (rec.torihiki || '') + ' ' + (rec.bukken || ''));
+    showToast('⏳ 保存の返事がまだ来ません。通信が戻ると自動で送られます。TSASは閉じずにお待ちください', true);
+  } else {
+    showToast('✅ 見積りを保存しました');
+  }
 }
 
 function collectMtItems(type) {
