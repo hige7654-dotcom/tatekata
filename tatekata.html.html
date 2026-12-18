@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-18-04';
+const BUILD_VERSION = '2026-12-18-05';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -3961,6 +3961,10 @@ const cloudStorage = {
 const MT_COLLECTION = 'tatekata_estimates';
 const MT_DELETED_DOC = 'tatekata_mitsumori_deleted';
 let _mtLastSyncAt = null; // 差分ポーリング用カーソル（Firestore Timestamp）
+// 【2026-12-18-05】自分の保存が終わる前の見積りを、差分取り込み（_mtPollIncremental）が古い内容で上書きしないための目印
+let _mtSaveSeq = 0;            // 保存を始めるたびに1つ増やす番号
+const _mtSaveBusy = {};        // id → 保存中の件数
+const _mtSaveLastSeq = {};     // id → その見積りの保存を最後に始めたときの番号
 
 function _mtDocRef(id) {
   return _db.collection(MT_COLLECTION).doc(String(id));
@@ -3969,6 +3973,10 @@ function _mtDocRef(id) {
 // 見積り1件を個別ドキュメントとして保存（新規・更新共通）
 async function _mtSaveOne(rec) {
   if (!_db || !rec || rec.id == null) return;
+  const _k = String(rec.id); // 【2026-12-18-05】保存中の目印
+  _mtSaveSeq++;
+  _mtSaveLastSeq[_k] = _mtSaveSeq;
+  _mtSaveBusy[_k] = (_mtSaveBusy[_k] || 0) + 1;
   try {
     await _mtDocRef(rec.id).set({
       ...rec,
@@ -3978,6 +3986,9 @@ async function _mtSaveOne(rec) {
     console.warn('[見積り個別保存] 失敗:', rec.id, e);
     _logIssue('mt_save_failed', rec.id + ' ' + (rec.torihiki || '') + ' ' + (rec.bukken || '') + ' : ' + (e && (e.message || e)));
     showToast('⚠️ 見積りの保存に失敗しました。通信状態を確認して、もう一度保存してください', true);
+  } finally {
+    _mtSaveBusy[_k]--;
+    if (_mtSaveBusy[_k] <= 0) delete _mtSaveBusy[_k];
   }
 }
 
@@ -4046,11 +4057,30 @@ async function _mtPollIncremental() {
   try {
     let q = _db.collection(MT_COLLECTION);
     if (_mtLastSyncAt) q = q.where('_updatedAt', '>', _mtLastSyncAt);
+    // 【2026-12-18-05】取り込みを始めた時点で保存中の見積りと、取り込みの途中で保存を始めた見積りは、
+    // 届いた内容が自分の保存より古いかもしれないので上書きしない（次回の取り込みでもう一度読む）
+    const startSeq = _mtSaveSeq;
+    const busyAtStart = new Set(Object.keys(_mtSaveBusy));
     const snap = await q.get();
+    const docs = [];
+    let minSkipMs = null;
     snap.forEach(doc => {
       const d = doc.data() || {};
       const { _updatedAt, ...rec } = d;
-      if (_updatedAt && (!_mtLastSyncAt || _updatedAt.toMillis() > _mtLastSyncAt.toMillis())) {
+      const k = String(rec.id);
+      const skip = busyAtStart.has(k) || _mtSaveBusy[k] > 0 || (_mtSaveLastSeq[k] || 0) > startSeq
+        || !!(doc.metadata && doc.metadata.hasPendingWrites);
+      if (skip) {
+        const ms = _updatedAt ? _updatedAt.toMillis() : null;
+        if (ms != null && (minSkipMs == null || ms < minSkipMs)) minSkipMs = ms;
+        return;
+      }
+      docs.push({ rec, _updatedAt });
+    });
+    docs.forEach(({ rec, _updatedAt }) => {
+      // 飛ばした見積りより新しい時刻までは目印を進めない（飛ばした分を次回に読み直すため）
+      if (_updatedAt && (minSkipMs == null || _updatedAt.toMillis() < minSkipMs)
+          && (!_mtLastSyncAt || _updatedAt.toMillis() > _mtLastSyncAt.toMillis())) {
         _mtLastSyncAt = _updatedAt;
       }
       const idx = mitsumoriData.findIndex(x => x.id === rec.id);
