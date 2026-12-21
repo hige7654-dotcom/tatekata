@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-18-08';
+const BUILD_VERSION = '2026-12-21-01';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -5839,6 +5839,36 @@ function _getPrintFrame() {
 
 // fullHtml: <!DOCTYPE html>から</html>までの完全なHTML文書文字列
 // afterWrite: 文書を書き込んだ直後、print()を呼ぶ前に実行したい処理（縮小計算など。省略可）
+// 【2026-12-21-01】印刷・PDF保存のファイル名
+// PDFの保存の初期ファイル名は本体画面の題名（document.title）から付く。印刷のたびに名前を付け直し、
+// 終わったら必ず元の題名（建て方管理システム）に戻す。
+// （以前は「印刷前の題名」を覚えて戻していたため、5分以内に続けて印刷すると前の帳票の名前が残っていた）
+const _APP_TITLE = document.title || '建て方管理システム';
+let _printTitleTimer = null;
+function _printKaishaLabel(k) {
+  k = k || (typeof currentKaisha !== 'undefined' ? currentKaisha : 'both');
+  return (k === 'TWW' || k === 'ARK') ? k : 'TWW・ARK';
+}
+function _printMD(ds) { // 'YYYY-MM-DD' → '12月21日'
+  const m = String(ds || '').match(/^\d{4}-(\d{2})-(\d{2})/);
+  return m ? `${parseInt(m[1])}月${parseInt(m[2])}日` : '';
+}
+function _setPrintTitle(name) {
+  if (_printTitleTimer) { clearTimeout(_printTitleTimer); _printTitleTimer = null; }
+  const t = String(name || '').replace(/[\\/:*?"<>|]/g, '_').replace(/[\s　]+/g, ' ').trim();
+  document.title = t || _APP_TITLE;
+  if (t) _printTitleTimer = setTimeout(_restorePrintTitle, 5 * 60 * 1000); // 念のため：印刷の終わりが届かない環境でも5分後には戻す
+}
+function _restorePrintTitle() {
+  if (_printTitleTimer) { clearTimeout(_printTitleTimer); _printTitleTimer = null; }
+  document.title = _APP_TITLE;
+}
+window.addEventListener('afterprint', _restorePrintTitle);
+// 見えない枠（iframe）で印刷したときは、その枠に「印刷の終わり」が届くので、印刷の前に受け取る用意をする
+function _printFrameWatch(win) {
+  try { win.addEventListener('afterprint', _restorePrintTitle); } catch (e) {}
+}
+
 function printFullHtmlDocument(fullHtml, afterWrite) {
   const iframe = _getPrintFrame();
   const win = iframe.contentWindow;
@@ -5849,6 +5879,7 @@ function printFullHtmlDocument(fullHtml, afterWrite) {
     try { afterWrite(win); } catch(e) { console.warn('[print] afterWrite error', e); }
   }
   // ボタン操作からここまで一切待たないこと（iOSの自動印刷ブロック対策）
+  _printFrameWatch(win); // 【2026-12-21-01】
   win.focus();
   win.print();
 }
@@ -8535,24 +8566,9 @@ function printSchedule() {
     ${restHtml}
     ${memoHtml}
   </body></html>`;
-  // PDFの初期ファイル名・タイトルは本体画面のタイトルから付くため、印刷の間だけ「10月17日【TWW】予定」に差し替える
-  const pdfName = _schedulePdfFileTitle();
-  const origTitle = document.title;
-  let restored = false;
-  const restore = () => { if (restored) return; restored = true; document.title = origTitle; window.removeEventListener('afterprint', restore); };
-  if (pdfName) {
-    document.title = pdfName;
-    window.addEventListener('afterprint', restore);
-    setTimeout(restore, 5 * 60 * 1000); // 念のため：afterprintが来ない環境でも5分後には必ず戻す
-  }
-  try {
-    printFullHtmlDocument(fullHtml);
-  } finally {
-    try {
-      const fw = document.getElementById('appPrintFrame')?.contentWindow;
-      if (fw) fw.addEventListener('afterprint', restore);
-    } catch (e) {}
-  }
+  // PDFの初期ファイル名は本体画面のタイトルから付くため、印刷の間だけ「10月17日【TWW】予定」にする【2026-12-21-01】共通の部品に
+  _setPrintTitle(_schedulePdfFileTitle());
+  printFullHtmlDocument(fullHtml);
 }
 // 日の予定表PDFのファイル名：「10月17日【TWW】予定」（両社表示のときは【TWW・ARK】）
 function _schedulePdfFileTitle() {
@@ -9050,6 +9066,7 @@ function printNippo() {
       }
     </style>
   </head><body id="nippoPrintArea">${content}</body></html>`;
+  { const _md = _printMD(_scheduleDate); _setPrintTitle(_md ? `${_md}【${_printKaishaLabel()}】作業日報` : '作業日報'); } // 【2026-12-21-01】
   printFullHtmlDocument(fullHtml);
 }
 
@@ -9140,7 +9157,7 @@ function exportSchedulePDF() {
   const printBtn = document.createElement('button');
   printBtn.textContent = '🖨️ 印刷・PDF保存';
   printBtn.style.cssText = 'position:fixed;top:10px;left:10px;z-index:10000;background:#f5a623;color:#000;border:none;border-radius:8px;padding:10px 18px;font-size:14px;font-weight:700;cursor:pointer;';
-  printBtn.onclick = () => { iframe.contentWindow.print(); };
+  printBtn.onclick = () => { _setPrintTitle(_schedulePdfFileTitle() || title); _printFrameWatch(iframe.contentWindow); iframe.contentWindow.print(); }; // 【2026-12-21-01】
   document.body.appendChild(printBtn);
 }
 
@@ -10049,6 +10066,8 @@ function execBukkenPdf() {
     </tr></tfoot>
   </table>
   </body></html>`;
+  // 【2026-12-21-01】ファイル名：「12月度物件一覧TWW」（両社はTWW・ARK、絞り込み中は（未請求）などを付ける）
+  _setPrintTitle(`${filterM ? parseInt(filterM.split('-')[1]) + '月度' : ''}物件一覧${_printKaishaLabel()}${modeLabel !== '全件' ? '（' + modeLabel + '）' : ''}`);
   printFullHtmlDocument(fullHtml);
   closeBukkenPdfModal();
 }
@@ -12856,6 +12875,7 @@ function _printHtmlDocWindow(title, contentHtml, orientation, fitOnePage) {
 function printRekkaaOrderSho(orderId) {
   const o = rekkaaOrderData.find(x => x.id === orderId);
   if (!o) return;
+  { const rk = rekkaaData.find(r => String(r.id) === String(o.rekkaaId)); _setPrintTitle(['レッカー発注書', rk ? rk.name : '', _printMD(o.workDate)].filter(Boolean).join(' ')); } // 【2026-12-21-01】
   _printHtmlDocWindow('発注書', _buildRekkaaOrderShoHtml(o));
 }
 
@@ -12905,6 +12925,7 @@ function printRekkaaLedger(kaisha) {
       </table>
     </div>
   `;
+  _setPrintTitle(`レッカー取引記録簿 ${_printKaishaLabel(kaisha)} ${periodLabel.replace(/[（）]/g, '')}`); // 【2026-12-21-01】
   _printHtmlDocWindow('レッカー取引記録簿', html, 'landscape');
 }
 
@@ -13288,6 +13309,7 @@ function _buildKobetsuOrderShoHtml(o) {
 function printKobetsuOrderSho(orderId) {
   const o = kobetsuOrderData.find(x => x.id === orderId);
   if (!o) return;
+  _setPrintTitle(['注文書兼注文請書', o.koji_name || ''].filter(Boolean).join(' ')); // 【2026-12-21-01】
   _printHtmlDocWindow('注文書兼注文請書', _buildKobetsuOrderShoHtml(o));
 }
 
@@ -13331,6 +13353,7 @@ function printKobetsuLedger(dir) {
       </table>
     </div>
   `;
+  _setPrintTitle(`個別契約書一覧 ${periodLabel.replace(/[（）]/g, '')}`); // 【2026-12-21-01】
   _printHtmlDocWindow('個別契約書一覧', html, 'landscape');
 }
 
@@ -15271,7 +15294,7 @@ function _printUriageSection(title, bodyHtml) {
   const printBtn2 = document.createElement('button');
   printBtn2.textContent = '🖨️ 印刷・PDF保存';
   printBtn2.style.cssText = 'position:fixed;top:10px;left:10px;z-index:10000;background:#f5a623;color:#000;border:none;border-radius:8px;padding:10px 18px;font-size:14px;font-weight:700;cursor:pointer;';
-  printBtn2.onclick = () => { iframe.contentWindow.print(); };
+  printBtn2.onclick = () => { _setPrintTitle(`${title} ${_printKaishaLabel()}`); _printFrameWatch(iframe.contentWindow); iframe.contentWindow.print(); }; // 【2026-12-21-01】
   document.body.appendChild(printBtn2);
 }
 
@@ -15385,7 +15408,7 @@ function printShokunin() {
   const printBtn2 = document.createElement('button');
   printBtn2.textContent = '🖨️ 印刷・PDF保存';
   printBtn2.style.cssText = 'position:fixed;top:10px;left:10px;z-index:10000;background:#f5a623;color:#000;border:none;border-radius:8px;padding:10px 18px;font-size:14px;font-weight:700;cursor:pointer;';
-  printBtn2.onclick = () => { iframe.contentWindow.print(); };
+  printBtn2.onclick = () => { _setPrintTitle(`${title} ${_printKaishaLabel()}`); _printFrameWatch(iframe.contentWindow); iframe.contentWindow.print(); }; // 【2026-12-21-01】
   document.body.appendChild(printBtn2);
 }
 
@@ -18059,6 +18082,7 @@ function renderKeirekiPreview() {
 
 function printKeirekiSho() {
   if (!window._kkLastHtml) { showToast('⚠️ 先に「集計する」を実行してください', true); return; }
+  { const d = window._kkLastData || {}; _setPrintTitle(['工事経歴書', d.kaisha || '', d.startYear ? `${d.startYear}年8月〜${d.startYear + 1}年7月` : ''].filter(Boolean).join(' ')); } // 【2026-12-21-01】
   _printHtmlDocWindow('工事経歴書', window._kkLastHtml, 'landscape');
 }
 
@@ -26258,24 +26282,8 @@ function printMitsumoriPdf() {
   // PDFの「タイトル」と保存時の初期ファイル名は、ブラウザが本体画面のタイトル（建て方管理システム）から付けるため、
   // 印刷の間だけ「取引先名 物件名 帳票名」に差し替え、印刷が終わったら元に戻す
   const m = mitsumoriData.find(x => x.id === window._mtPdfState.id);
-  const pdfName = _mtPdfFileTitle(m, docType);
-  const origTitle = document.title;
-  let restored = false;
-  const restore = () => { if (restored) return; restored = true; document.title = origTitle; window.removeEventListener('afterprint', restore); };
-  if (pdfName) {
-    document.title = pdfName;
-    window.addEventListener('afterprint', restore);
-    setTimeout(restore, 5 * 60 * 1000); // 念のため：afterprintが来ない環境でも5分後には必ず戻す
-  }
-  try {
-    _printHtmlDocWindow(docTitle, content, 'portrait', true); // 見積書・注文書・注文請書・請求書は必ず1枚に収める
-  } finally {
-    // 印刷ダイアログが閉じるまで処理が止まるブラウザ（PCのChrome等）では、ここに来た時点で印刷は終わっている
-    try {
-      const fw = document.getElementById('appPrintFrame')?.contentWindow;
-      if (fw) fw.addEventListener('afterprint', restore);
-    } catch (e) {}
-  }
+  _setPrintTitle(_mtPdfFileTitle(m, docType) || docTitle); // 【2026-12-21-01】共通の部品に（続けて印刷しても前の名前が残らない）
+  _printHtmlDocWindow(docTitle, content, 'portrait', true); // 見積書・注文書・注文請書・請求書は必ず1枚に収める
 }
 
 // 帳票PDFのファイル名用タイトル：「取引先名（会社の種類を除く） 物件名 帳票名」
