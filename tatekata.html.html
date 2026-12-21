@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-21-02';
+const BUILD_VERSION = '2026-12-22-01';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -23900,7 +23900,7 @@ function openMitsumoriCopy(id) {
   m.bukkenLink = '';
   m.date = new Date().toISOString().slice(0, 10);
   m.kojiStart = ''; m.kojiEnd = '';
-  m.seikyuNo = ''; m.seikyuDate = ''; m.shiharaiKigen = ''; m.seikyuMemo = ''; delete m.seikyuZenkin; delete m.tesuryoChumon; delete m.yakkan;
+  m.seikyuNo = ''; m.seikyuDate = ''; m.shiharaiKigen = ''; m.seikyuMemo = ''; delete m.seikyuZenkin; delete m.tesuryoChumon; delete m.yakkan; delete m.houtei;
   m.genkaNinzuu = ''; m.genkaSonota = '';
   const renamed = new Map(MT_COMMENT_RENAMED);
   const cm = [];
@@ -24075,6 +24075,16 @@ function renderMitsumoriModal(m) {
           <input type="checkbox" id="mt_yakkan" data-new="${m.id ? '' : '1'}" data-ver="${m.yakkan || ''}" ${_mtYakkanDefault(m) ? 'checked' : ''} style="width:16px;height:16px;">
           注文書・注文請書に工事請負約款を入れる<span style="font-size:10px;color:var(--text-muted);">TWW⇔ARKの見積りは最初からチェックなし（基本契約書があるため）</span>
         </label>
+        <label style="display:flex;align-items:center;gap:6px;margin-top:6px;font-size:12px;cursor:pointer;">
+          <input type="checkbox" id="mt_houteiOn" ${m.houtei && m.houtei.on ? 'checked' : ''} onchange="mtHouteiToggle()" style="width:16px;height:16px;">
+          法定福利費（事業主負担分）を入れる<span style="font-size:10px;color:var(--text-muted);">ゼネコン等で求められたときだけ。見積書・注文書・注文請書に出ます</span>
+        </label>
+        <div id="mt_houteiOpts" style="margin:4px 0 0 22px;font-size:12px;${m.houtei && m.houtei.on ? '' : 'display:none;'}">
+          <label style="display:flex;align-items:center;gap:6px;margin-top:4px;cursor:pointer;"><input type="radio" name="mt_houteiMode" value="A" ${!(m.houtei && m.houtei.mode === 'B') ? 'checked' : ''} onchange="calcMtTotal()">総額はそのまま、注記で示す（「上記金額には法定福利費○円を含みます」）</label>
+          <label style="display:flex;align-items:center;gap:6px;margin-top:4px;cursor:pointer;"><input type="radio" name="mt_houteiMode" value="B" ${m.houtei && m.houtei.mode === 'B' ? 'checked' : ''} onchange="calcMtTotal()">明細に「法定福利費（事業主負担分）」の行を足して上乗せする</label>
+          <label style="display:flex;align-items:center;gap:6px;margin-top:4px;cursor:pointer;"><input type="checkbox" id="mt_houteiDetail" ${m.houtei && m.houtei.detail ? 'checked' : ''} style="width:14px;height:14px;">保険ごとの率の内訳も入れる</label>
+          <div id="mt_houteiCalc" style="margin-top:6px;font-size:11px;color:var(--text-muted);"></div>
+        </div>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
         <div style="flex:1;min-width:110px;">
@@ -24108,7 +24118,7 @@ function renderMitsumoriModal(m) {
       <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
         <div style="flex:1;min-width:120px;">
           <label style="font-size:11px;color:var(--text-muted);">想定人工数（人）</label>
-          <input type="number" id="mt_genka_ninzuu" value="${m.genkaNinzuu||''}" oninput="calcMtGenka()" placeholder="例：15" step="1" style="width:100%;margin-top:3px;padding:7px;background:var(--surface);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:12px;box-sizing:border-box;">
+          <input type="number" id="mt_genka_ninzuu" value="${m.genkaNinzuu||''}" oninput="calcMtTotal()" placeholder="例：15" step="1" style="width:100%;margin-top:3px;padding:7px;background:var(--surface);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:12px;box-sizing:border-box;">
         </div>
         <div style="flex:1;min-width:120px;">
           <label style="font-size:11px;color:var(--text-muted);">人工単価（自動・社員管理設定を反映）</label>
@@ -25868,6 +25878,14 @@ function calcMtTotal() {
     }
   }
 
+  // 【2026-12-22-01】法定福利費：B（上乗せ）のときは値引きの後に1行足す
+  const _houtei = _mtHouteiFromForm();
+  _mtHouteiRenderCalc(_houtei);
+  if (_houtei && _houtei.mode === 'B' && _houtei.amount > 0) {
+    lines.push({ label: '法定福利費（事業主負担分）', amount: _houtei.amount });
+    subtotal += _houtei.amount;
+  }
+
   const tax = Math.round(subtotal * 0.1); // 【2026-12-12-07】消費税は四捨五入（弥生のTWW・ARKの得意先が全件「税端数＝四捨五入」）
   const total = subtotal + tax;
 
@@ -25971,6 +25989,15 @@ async function saveMitsumoriForm(id, type) {
   if (window._mtFormSaving) return; // 【2026-12-18-06】二重押し
   const torihiki = document.getElementById('mt_torihiki')?.value;
   if (!torihiki) { showToast('⚠️ 取引先を選択してください', true); return; }
+  // 【2026-12-22-01】法定福利費を入れるときは想定人工数が必要（労務費＝人工数 × 人工単価）
+  if (document.getElementById('mt_houteiOn')?.checked) {
+    if (!(parseFloat(document.getElementById('mt_genka_ninzuu')?.value) > 0)) {
+      alert('法定福利費を入れるときは、「原価チェック」の想定人工数を入れてください。\n（労務費＝想定人工数 × 人工単価 で計算します）');
+      document.getElementById('mt_genka_ninzuu')?.focus();
+      return;
+    }
+    calcMtTotal(); // 上乗せの額を最新の人工数・人工単価で計算し直す
+  }
   // 【2026-11-26-05】コメントの矛盾は注意だけ（保存はできる）
   const _cw = _mtCommentConflicts(window._mtComments, window._mtCurrentLines);
   if (_cw.length && !confirm(`コメントに矛盾があります。\n\n${_cw.map(m => '・' + m).join('\n')}\n\nこのまま保存しますか？`)) return;
@@ -26010,6 +26037,7 @@ async function saveMitsumoriForm(id, type) {
     shiharaiKigen: document.getElementById('mt_shiharaiKigen')?.value || '',
     yakkan: (() => { const el = document.getElementById('mt_yakkan'); if (!el || !el.checked) return 0; return Number(el.dataset.ver) || MT_YAKKAN_LATEST; })(), // 【2026-12-18-03】約款の版（0＝入れない）
     tesuryoChumon: !!document.getElementById('mt_tesuryoChumon')?.checked, // 【2026-12-18-02】注文書・注文請書の振込手数料の文
+    ...(_mtHouteiFromForm() ? { houtei: _mtHouteiFromForm() } : {}), // 【2026-12-22-01】法定福利費（保存した時点の額で固定。チェックなしは項目を作らない）
     memo: document.getElementById('mt_memo')?.value.trim() || '',
     seikyuMemo: document.getElementById('mt_seikyuMemo')?.value.trim() || '',
     seikyuZenkin: document.getElementById('mt_seikyuZenkin') ? document.getElementById('mt_seikyuZenkin').checked : undefined, // 【2026-12-12-07】
@@ -26726,6 +26754,7 @@ function buildMtPdfLines(m) {
     }
   }
 
+  { const _hl = _mtHouteiLine(m); if (_hl) lines.push(_hl); } // 【2026-12-22-01】法定福利費（B：上乗せ）
   return { lines, subtotal, tax, total, genbaAddress };
 }
 
@@ -26870,6 +26899,7 @@ function buildMitsumoriPdfHtml(m, opts) {
 
       ${_mtLinesTableHtml(lines, kaisha)}
       ${_mtTotalsTableHtml(subtotal, tax, total)}
+      ${_mtHouteiNoteHtml(m)}
       ${gaisan ? '<div style="text-align:right;font-size:12px;font-weight:bold;margin:-8px 0 14px;">※本見積りは概算です。図面確定後、正式なお見積書を提出いたします。</div>' : ''}
 
       <div style="border:1px solid #bbb;padding:12px 14px;font-size:12px;color:#444;line-height:1.8;">
@@ -26883,6 +26913,72 @@ function buildMitsumoriPdfHtml(m, opts) {
       </div>
     </div>
   `;
+}
+
+// ===== 【2026-12-22-01】法定福利費（事業主負担分） =====
+// 見積りごとのチェック（最初はチェックなし）。法定福利費＝労務費（想定人工数 × 人工単価）× 事業主負担率
+// 出し方：A＝総額はそのまま注記で示す／B＝明細に1行足して上乗せ。見積書・注文書・注文請書に注記（請求書には注記を出さない）
+// 率は年度ごとに下の表へ足す（from＝この月の見積日から使う）。単位は1/1000％（4910＝4.91％）。協会けんぽ栃木支部・建設の事業の前提
+const MT_HOUTEI_RATES = [
+  { from: '2026-04', items: [['健康保険', 4910], ['介護保険', 810], ['子ども・子育て支援金', 115], ['厚生年金', 9150], ['子ども・子育て拠出金', 360], ['雇用保険', 1050]] },
+];
+function _mtHouteiRateSet(dateStr) {
+  const ym = String(dateStr || '').slice(0, 7);
+  let r = MT_HOUTEI_RATES[0];
+  for (const x of MT_HOUTEI_RATES) { if (!ym || x.from <= ym) r = x; }
+  return r;
+}
+function _mtPctStr(milli) { return (milli / 1000).toFixed(3).replace(/\.?0+$/, '') + '%'; }
+// 人工数・人工単価・見積日から計算（1円未満切り捨て）
+function _mtHouteiCalc(ninzuu, tanka, dateStr) {
+  const set = _mtHouteiRateSet(dateStr);
+  const rateMilli = set.items.reduce((a, x) => a + x[1], 0);
+  const roumuhi = Math.round((parseFloat(ninzuu) || 0) * (parseFloat(tanka) || 0));
+  // items は保存用に {n: 名前, r: 1/1000％} の形（Firestore は配列の中の配列を保存できない）
+  return { ninzuu: parseFloat(ninzuu) || 0, tanka: parseFloat(tanka) || 0, roumuhi, rateMilli, rateFrom: set.from, items: set.items.map(x => ({ n: x[0], r: x[1] })), amount: Math.floor(roumuhi * rateMilli / 100000) };
+}
+// 入力画面の今の状態（チェックなしは null）
+function _mtHouteiFromForm() {
+  if (!document.getElementById('mt_houteiOn')?.checked) return null;
+  const mode = document.querySelector('input[name="mt_houteiMode"]:checked')?.value === 'B' ? 'B' : 'A';
+  const ninzuu = document.getElementById('mt_genka_ninzuu')?.value;
+  const dateVal = document.getElementById('mt_date')?.value || '';
+  const c = _mtHouteiCalc(ninzuu, getJinkoTanka(dateVal), dateVal);
+  return { on: true, mode, detail: !!document.getElementById('mt_houteiDetail')?.checked, ...c };
+}
+function mtHouteiToggle() {
+  const on = !!document.getElementById('mt_houteiOn')?.checked;
+  const box = document.getElementById('mt_houteiOpts');
+  if (box) box.style.display = on ? '' : 'none';
+  calcMtTotal();
+}
+// 入力画面の計算の表示（calcMtTotal から呼ぶ）
+function _mtHouteiRenderCalc(h) {
+  const el = document.getElementById('mt_houteiCalc');
+  if (!el) return;
+  if (!h) { el.innerHTML = ''; return; }
+  el.innerHTML = h.ninzuu > 0
+    ? `法定福利費 <b>¥${h.amount.toLocaleString()}</b>（労務費 ¥${h.roumuhi.toLocaleString()}＝想定人工数 ${h.ninzuu} × 人工単価 ¥${h.tanka.toLocaleString()} ／ 事業主負担率 ${_mtPctStr(h.rateMilli)}）${h.mode === 'B' ? '　→ 明細に上乗せ' : '　→ 総額は変えず注記'}`
+    : '<span style="color:#ef5350;">⚠️ 下の「原価チェック」の想定人工数を入れてください（人工数 × 人工単価が労務費になります）</span>';
+}
+// 帳票の明細に足す行（B のときだけ）。保存した額を使う
+function _mtHouteiLine(m) {
+  const h = m && m.houtei;
+  if (!h || !h.on || h.mode !== 'B' || !(h.amount > 0)) return null;
+  return ['法定福利費（事業主負担分）', 1, '式', h.amount, h.amount, ''];
+}
+// 見積書・注文書・注文請書の合計の下に出す注記
+function _mtHouteiNoteHtml(m) {
+  const h = m && m.houtei;
+  if (!h || !h.on || !(h.amount > 0)) return '';
+  const yen = v => '¥' + Number(v || 0).toLocaleString();
+  const l1 = h.mode === 'B'
+    ? `上記の法定福利費（事業主負担分）${yen(h.amount)} は、労務費 ${yen(h.roumuhi)} × ${_mtPctStr(h.rateMilli)} で算出しています。`
+    : `上記金額には、法定福利費（事業主負担分）${yen(h.amount)} を含みます。（労務費 ${yen(h.roumuhi)} × ${_mtPctStr(h.rateMilli)}）`;
+  const l2 = h.detail && Array.isArray(h.items)
+    ? '<br>事業主負担率の内訳：' + h.items.map(x => `${x.n} ${_mtPctStr(x.r)}`).join('・')
+    : '';
+  return `<div style="font-size:11.5px;line-height:1.6;margin:-8px 0 14px;text-align:right;">${l1}${l2}</div>`;
 }
 
 // 【2026-12-18-02】注文書・注文請書の「振込手数料は注文者の負担とする。」（見積りごとに tesuryoChumon で保存）
@@ -26983,6 +27079,7 @@ function buildChumonshoPdfHtml(m) {
       ${_mtOrderInfoBoxHtml(m, genbaAddress, total)}
       ${_mtLinesTableHtml(lines, kaisha)}
       ${_mtTotalsTableHtml(subtotal, tax, total)}
+      ${_mtHouteiNoteHtml(m)}
 
       <div style="border:1px solid #bbb;padding:12px 14px;font-size:12px;color:#444;line-height:1.8;">
         <strong style="font-size:13px;">注意事項・特記事項</strong>
@@ -27029,6 +27126,7 @@ function buildUkeoshoPdfHtml(m) {
       ${_mtOrderInfoBoxHtml(m, genbaAddress, total)}
       ${_mtLinesTableHtml(lines, kaisha)}
       ${_mtTotalsTableHtml(subtotal, tax, total)}
+      ${_mtHouteiNoteHtml(m)}
 
       <div style="border:1px solid #bbb;padding:12px 14px;font-size:12px;color:#444;line-height:1.8;">
         <strong style="font-size:13px;">注意事項・特記事項</strong>
