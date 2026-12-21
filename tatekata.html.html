@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-21-01';
+const BUILD_VERSION = '2026-12-21-02';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -3697,6 +3697,16 @@ window.addEventListener('unhandledrejection', (ev) => {
 // サーバーからの読み取りは無し。書き込みは、画面を表示しているときに1秒以上止まった場合だけ、1回の起動で5件まで
 let _slowLogCount = 0;
 let _lastClickInfo = null;
+// 【2026-12-21-02】画面を裏に回した・戻した・印刷を始めた時刻（この間の「止まった」は本当に止まったのではないので記録しない）
+const _slowSkipMarks = [];
+function _slowMark() {
+  try { _slowSkipMarks.push(performance.now()); if (_slowSkipMarks.length > 50) _slowSkipMarks.shift(); } catch (_) {}
+}
+document.addEventListener('visibilitychange', _slowMark);
+document.addEventListener('freeze', _slowMark);
+document.addEventListener('resume', _slowMark);
+window.addEventListener('beforeprint', _slowMark);
+window.addEventListener('afterprint', _slowMark);
 document.addEventListener('click', (ev) => {
   try {
     const el = ev.target && ev.target.closest ? ev.target.closest('button,a,[onclick],input,select,label,td,div') : null;
@@ -3708,11 +3718,23 @@ try {
   new PerformanceObserver((list) => {
     list.getEntries().forEach((e) => {
       if (e.duration < 1000 || _slowLogCount >= 5 || document.visibilityState !== 'visible') return;
-      _slowLogCount++;
       const now = Date.now();
-      const click = _lastClickInfo && now - _lastClickInfo.at < 10000 ? `直前の操作「${_lastClickInfo.txt}」(${Math.round((now - _lastClickInfo.at) / 1000)}秒前)` : '直前の操作なし';
-      const poll = window._pollStartedAt && now - window._pollStartedAt < 10000 ? `取り込み開始から${Math.round((now - window._pollStartedAt) / 1000)}秒` : '取り込みなし';
-      _logIssue('slow', `${Math.round(e.duration)}ms / ${click} / ${poll}`);
+      const hasClick = !!(_lastClickInfo && now - _lastClickInfo.at < 10000);
+      const hasPoll = !!(window._pollStartedAt && now - window._pollStartedAt < 10000);
+      const click = hasClick ? `直前の操作「${_lastClickInfo.txt}」(${Math.round((now - _lastClickInfo.at) / 1000)}秒前)` : '直前の操作なし';
+      const poll = hasPoll ? `取り込み開始から${Math.round((now - window._pollStartedAt) / 1000)}秒` : '取り込みなし';
+      // 【2026-12-21-02】10秒以上・操作も取り込みも無い＝スリープや画面を裏に回していた間（本当に止まったのではない）
+      if (e.duration >= 10000 && !hasClick && !hasPoll) return;
+      const st = e.startTime, en = e.startTime + e.duration;
+      // 画面を裏に回した・戻った知らせは止まっていた処理の後に届くので、少し待ってから確かめる
+      setTimeout(() => {
+        try {
+          if (_slowSkipMarks.some(t => t >= st && t <= en + 1500)) return; // 途中で裏に回した・印刷の画面を開いていた
+          if (_slowLogCount >= 5) return;
+          _slowLogCount++;
+          _logIssue('slow', `${Math.round(e.duration)}ms / ${click} / ${poll}`);
+        } catch (_) {}
+      }, 1500);
     });
   }).observe({ type: 'longtask' });
 } catch (_) {}
@@ -5854,6 +5876,7 @@ function _printMD(ds) { // 'YYYY-MM-DD' → '12月21日'
   return m ? `${parseInt(m[1])}月${parseInt(m[2])}日` : '';
 }
 function _setPrintTitle(name) {
+  try { _slowMark(); } catch (_) {} // 【2026-12-21-02】印刷の画面を開いている間は slow を記録しない
   if (_printTitleTimer) { clearTimeout(_printTitleTimer); _printTitleTimer = null; }
   const t = String(name || '').replace(/[\\/:*?"<>|]/g, '_').replace(/[\s　]+/g, ' ').trim();
   document.title = t || _APP_TITLE;
@@ -7043,7 +7066,7 @@ function switchTab(tab) {
     renderKobetsuOrderList();
   }
   if (tab === 'backup') renderBackupInfo();
-  if (tab === 'mitsumori') renderMitsumoriList();
+  if (tab === 'mitsumori') { _mtShowLimit = 100; renderMitsumoriList(); } // 【2026-12-21-02】開き直したら新しい100件から
   if (tab === 'torihiki') renderTorihikiList();
 }
 function switchCalView(view) {
@@ -23320,6 +23343,9 @@ function _mtFilteredList() {
   return list;
 }
 
+// 【2026-12-21-02】見積り一覧は、絞り込み・検索をしていないときは新しい100件だけ描き、［もっと見る］で100件ずつ増やす
+let _mtShowLimit = 100;
+function _mtShowMore() { _mtShowLimit += 100; renderMitsumoriList(); }
 function renderMitsumoriList() {
   // 【2026-12-18-08】見積りの画面を開いていないときは描かない（582件で約1.5万個の部品になり、ほかの画面が引っかかるため）。
   // 見積りのタブを開いたときに switchTab が必ずここを呼ぶので、開けば最新の内容で描かれる
@@ -23376,15 +23402,23 @@ function renderMitsumoriList() {
     return;
   }
 
+  // 【2026-12-21-02】上の件数・集計と、取引先ごとの件数・金額は全件のまま。描くのは新しい順に _mtShowLimit 件まで
+  const _mtFiltering = ['mtFilter_search','mtFilter_year','mtFilter_month','mtFilter_torihiki','mtFilter_tanto','mtFilter_type','mtFilter_status']
+    .some(id => (document.getElementById(id)?.value || '').trim() !== '');
+  const shown = (!_mtFiltering && list.length > _mtShowLimit) ? list.slice(0, _mtShowLimit) : list;
   if (_mtViewMode === 'table') {
-    _renderMtTable(el, list);
+    _renderMtTable(el, shown);
   } else {
-    _renderMtCards(el, list);
+    _renderMtCards(el, shown, list);
+  }
+  const rest = list.length - shown.length;
+  if (rest > 0) {
+    el.insertAdjacentHTML('beforeend', `<div style="text-align:center;margin:14px 0 6px;"><button class="btn btn-secondary" onclick="_mtShowMore()">もっと見る（残り${rest}件）</button></div>`);
   }
 }
 
 // ===== カード表示（取引先グループ） =====
-function _renderMtCards(el, list) {
+function _renderMtCards(el, list, fullList) {
   if (!window._mtClosedGroups) window._mtClosedGroups = new Set();
   const groups = {};
   list.forEach(m => {
@@ -23392,12 +23426,20 @@ function _renderMtCards(el, list) {
     if (!groups[key]) groups[key] = [];
     groups[key].push(m);
   });
+  // 【2026-12-21-02】見出しの件数・金額は全件（描いていない古い見積りも含める）
+  const allGroups = {};
+  (fullList || list).forEach(m => {
+    const key = m.torihiki || '取引先未設定';
+    if (!allGroups[key]) allGroups[key] = [];
+    allGroups[key].push(m);
+  });
 
   el.innerHTML = Object.entries(groups).map(([torihiki, items]) => {
     const isOpen = !window._mtClosedGroups.has(torihiki);
-    const groupTotal = items.reduce((s,m) => s+(m.subtotal||0), 0);
-    const wonCount  = items.filter(m => m.status==='won').length;
-    const subCount  = items.filter(m => m.status==='submitted').length;
+    const allItems = allGroups[torihiki] || items;
+    const groupTotal = allItems.reduce((s,m) => s+(m.subtotal||0), 0);
+    const wonCount  = allItems.filter(m => m.status==='won').length;
+    const subCount  = allItems.filter(m => m.status==='submitted').length;
     const statusSummary = [
       wonCount  ? `<span style="color:#81c784;font-size:11px;">受注${wonCount}件</span>` : '',
       subCount  ? `<span style="color:#64b5f6;font-size:11px;">提出済${subCount}件</span>` : '',
@@ -23446,7 +23488,7 @@ function _renderMtCards(el, list) {
       <div onclick="toggleMtGroup('${torihiki.replace(/'/g,"\'")}')" style="display:flex;align-items:center;justify-content:space-between;padding:12px 14px;cursor:pointer;user-select:none;background:rgba(255,255,255,0.02);">
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
           <span style="font-size:16px;font-weight:700;">${torihiki}</span>
-          <span style="font-size:12px;color:var(--text-muted);">${items.length}件</span>
+          <span style="font-size:12px;color:var(--text-muted);">${allItems.length}件</span>
           ${statusSummary}
         </div>
         <div style="display:flex;align-items:center;gap:12px;">
