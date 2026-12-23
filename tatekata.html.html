@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-23-01';
+const BUILD_VERSION = '2026-12-23-02';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -1932,6 +1932,7 @@ firebase.initializeApp({
   <div style="display:flex;gap:4px;margin-bottom:12px;background:var(--surface2);border-radius:8px;padding:4px;">
     <button id="seikyuTabAlert" class="btn btn-primary" style="flex:1;padding:7px;" onclick="switchSeikyuTab('alert')">🔔 請求アラート</button>
     <button id="seikyuTabNyukin" class="btn btn-secondary" style="flex:1;padding:7px;" onclick="switchSeikyuTab('nyukin')">💰 入金（弥生）</button>
+    <button id="seikyuTabTegami" class="btn btn-secondary" style="flex:1;padding:7px;" onclick="switchSeikyuTab('tegami')">✉️ 同封の手紙</button>
   </div>
 
   <!-- ===== 請求アラートビュー（フェーズ1：通常物件・表示のみ） ===== -->
@@ -1945,6 +1946,9 @@ firebase.initializeApp({
     </div>
     <div id="billingAlertBody"></div>
   </div>
+
+  <!-- ===== 請求書に同封する手紙（2026-12-23-02。何も保存しない） ===== -->
+  <div id="seikyuViewTegami" style="display:none;"></div>
 
   <!-- ===== 入金（弥生）ビュー（2026-12-15-03：段階② 読み込み・照合・人が直す・名義表。保存先 tatekata_nyukin/ARK） ===== -->
   <div id="seikyuViewNyukin" style="display:none;">
@@ -17811,12 +17815,151 @@ function renderNyukin() {
   if (_ny.ed && !_ny.ed.none) _nyEdCalc();
 }
 
+// ===== 【2026-12-23-02】請求書に同封する手紙（経理の「建方用請求書同封書類.xlsx」と同じ3種類） =====
+// 弥生の請求書を見て金額・日付を入れる → 印刷（郵送）／文をコピー（メール）。サーバーの読み書きはしない（入れた内容は保存しない）
+// 払ってもらう額は「前金」だけ今回御請求額、ほかの2つは今回御買上額（取り違え注意）
+const TG_TANTO = { TWW: '経理　吉成', ARK: '管理　矢野' };
+const TG_KINDS = {
+  zenkin: { label: '前金', when: '前金の入金で、請求書の繰越金額がマイナスになっているとき',
+    fields: [['kuri', '繰越金額', 'yen'], ['d1', '前金の入金日', 'date'], ['gaku', '今回御請求額', 'yen']],
+    body: v => [`請求書の繰越金額${v.kuri}は${v.d1}にお支払い済みの金額になります。`, `そのため、次回は今回御請求額の${v.gaku}をお支払いいただければと思います。`] },
+  yokuyoku: { label: '翌々入金', when: '翌々月払いなどで、前回分がまだ支払日前のため繰越に残っているとき',
+    fields: [['kuri', '繰越金額', 'yen'], ['d1', '前回分の支払予定日', 'date'], ['gaku', '今回御買上額（税込）', 'yen'], ['d2', '今回分の支払日', 'date']],
+    body: v => [`請求書の繰越金額${v.kuri}は${v.d1}にお支払い予定のため、`, `${v.d2}は今回御買上額の${v.gaku}をお支払いいただければと思います。`] },
+  hanei: { label: '反映されず', when: '入金済みなのに締めに間に合わず、繰越に残っているとき',
+    fields: [['kuri', '繰越金額', 'yen'], ['d1', '入金日', 'date'], ['gaku', '今回御買上額（税込）', 'yen'], ['d2', '反映されなかった締め日', 'date']],
+    body: v => [`請求書の繰越金額が${v.kuri}になっておりますが、${v.d1}にご入金を頂いているため、`, `次回は今回御買上額の${v.gaku}をお支払いいただければと思います。`, `システム上${v.d2}締分に反映されませんでした。`] },
+};
+var _tg = null;
+function _tgNum(x) { // 全角・カンマ・￥・マイナスの記号のゆれを吸収
+  const t = String(x ?? '').normalize('NFKC').replace(/[,\s¥\\円]/g, '').replace(/^[−ー‐–—▲△]/, '-');
+  return /^-?\d+$/.test(t) ? parseInt(t, 10) : NaN;
+}
+// 入力 → { err:[], name, lines:[] }
+function _tgBuild() {
+  const k = TG_KINDS[_tg.kind], err = [], v = {};
+  const q = String(_tg.torihiki || '').trim();
+  const tr = q ? _baTorihikiRec(q) : null;
+  const name = (tr && tr.seikyusaki && tr.seikyusaki.name) || q;
+  if (!name) err.push('取引先を入れてください');
+  k.fields.forEach(([id, label, type]) => {
+    const raw = _tg.v[id];
+    if (type === 'date') {
+      const m = String(raw || '').match(/^\d{4}-(\d{2})-(\d{2})$/);
+      if (!m) err.push(`${label}を入れてください`); else v[id] = `${parseInt(m[1])}/${parseInt(m[2])}`;
+      return;
+    }
+    let n = _tgNum(raw);
+    if (isNaN(n)) { err.push(`${label}を数字で入れてください`); return; }
+    if (id === 'kuri' && _tg.kind === 'zenkin') n = -Math.abs(n); // 前金の繰越は必ずマイナス（マイナスを付け忘れても直す）
+    if (id === 'kuri' ? n === 0 || (_tg.kind !== 'zenkin' && n < 0) : n <= 0) {
+      err.push(id === 'kuri' ? (n === 0 ? '繰越金額が0円なら手紙は要りません' : '繰越金額がマイナスのときは「前金」を選んでください')
+        : `${label}が0円以下です。お客様に払ってもらう額が無いので、この手紙は使えません`);
+      return;
+    }
+    v[id] = '￥' + n.toLocaleString('ja-JP');
+  });
+  if (!String(_tg.tanto || '').trim()) err.push('担当を入れてください');
+  return { err, name, known: !!tr, lines: err.length ? [] : k.body(v) };
+}
+function renderTegami() {
+  const el = document.getElementById('seikyuViewTegami');
+  if (!el) return;
+  if (!_tg) { const ks = currentKaisha === 'ARK' ? 'ARK' : 'TWW'; _tg = { kaisha: ks, kind: 'zenkin', torihiki: '', tanto: TG_TANTO[ks], v: {} }; }
+  const k = TG_KINDS[_tg.kind], e = _nyEsc;
+  const st = 'width:100%;margin-top:3px;padding:8px;background:var(--surface);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:13px;box-sizing:border-box;';
+  const lb = (t, inner) => `<label style="flex:1;min-width:150px;font-size:11px;color:var(--text-muted);">${t}${inner}</label>`;
+  const btn = (on, js, t) => `<button type="button" class="btn ${on ? 'btn-primary' : 'btn-secondary'} btn-sm" style="padding:6px 14px;" onclick="${js}">${t}</button>`;
+  el.innerHTML = `
+    <div class="card" style="border-left:4px solid #1976d2;margin-bottom:12px;">
+      <div style="font-size:15px;font-weight:900;color:#1976d2;margin-bottom:4px;">✉️ 請求書に同封する手紙</div>
+      <div style="font-size:11px;color:var(--text-muted);line-height:1.6;">弥生の請求書を見ながら金額と日付を入れてください。郵送は印刷、メールは文をコピーして使います。入れた内容は保存されません。</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;">${['TWW', 'ARK'].map(x => btn(_tg.kaisha === x, `tgSet('kaisha','${x}')`, x)).join('')}
+        <span style="width:12px;"></span>${Object.keys(TG_KINDS).map(x => btn(_tg.kind === x, `tgSet('kind','${x}')`, TG_KINDS[x].label)).join('')}</div>
+      <div style="font-size:12px;margin-top:6px;">使うとき：${k.when}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
+        ${lb('取引先', `<input id="tg_torihiki" list="tgList" value="${e(_tg.torihiki)}" placeholder="名前の一部で探す" oninput="_tg.torihiki=this.value;tgPreview()" style="${st}"><datalist id="tgList">${torihikiData.map(t => `<option value="${e(t.name)}">`).join('')}</datalist>`)}
+        ${lb('担当', `<input id="tg_tanto" value="${e(_tg.tanto)}" oninput="_tg.tanto=this.value;tgPreview()" style="${st}">`)}
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+        ${k.fields.map(([id, label, type]) => lb(label, `<input id="tg_${id}" ${type === 'date' ? 'type="date"' : 'inputmode="text"'} value="${e(_tg.v[id] || '')}" oninput="_tg.v['${id}']=this.value;tgPreview()" style="${st}">`)).join('')}
+      </div>
+    </div>
+    <div class="card"><div id="tgPreview"></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
+        <button type="button" class="btn btn-primary" onclick="tgPrint()">🖨️ 印刷・PDF（郵送用）</button>
+        <button type="button" class="btn btn-secondary" onclick="tgCopy()">📋 文をコピー（メール用）</button>
+      </div></div>`;
+  tgPreview();
+}
+function tgSet(key, val) {
+  if (key === 'kaisha') { if (_tg.tanto === TG_TANTO[_tg.kaisha]) _tg.tanto = TG_TANTO[val]; } // 担当を手で直していなければ会社に合わせる
+  if (key === 'kind' && val !== _tg.kind) _tg.v = {}; // 種類で金額の意味が変わるので空にする
+  _tg[key] = val;
+  renderTegami();
+}
+function tgPreview() {
+  const el = document.getElementById('tgPreview');
+  if (!el) return;
+  const r = _tgBuild(), e = _nyEsc;
+  el.innerHTML = r.err.length
+    ? `<div style="font-size:12px;color:var(--text-muted);line-height:1.8;">${r.err.map(x => '・' + e(x)).join('<br>')}</div>`
+    : `${r.known ? '' : '<div style="font-size:12px;color:#f57c00;margin-bottom:6px;">⚠️ TSASの取引先に無い名前です。入れた名前のまま出します</div>'}
+      <div style="background:#fff;color:#222;border:1px solid var(--border);border-radius:6px;padding:14px 16px;font-size:13px;line-height:1.9;white-space:pre-wrap;">${e(_tgText(r))}</div>`;
+}
+function _tgText(r) {
+  return [r.name, 'ご担当者様', '', 'お世話になっております。', ...r.lines, '', 'ご確認よろしくお願い致します。', '', _mtCompanyName(_tg.kaisha, true), '担当：' + String(_tg.tanto).trim()].join('\n');
+}
+function _tgHtml(r) {
+  const e = _nyEsc;
+  return `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>お支払いについて</title><style>
+    @page { size: A4 portrait; margin: 22mm 20mm; }
+    body { margin: 0; color: #000; font-family: "Yu Gothic", "游ゴシック", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Noto Sans CJK JP", sans-serif; font-size: 12pt; line-height: 1.9; }
+  </style></head><body>
+    <div style="font-size:18pt;line-height:1.5;">${e(r.name)}</div>
+    <div style="font-size:16pt;line-height:1.5;">ご担当者様</div>
+    <div style="text-align:right;font-size:14pt;">${e(_mtCompanyName(_tg.kaisha, true))}</div>
+    <div style="text-align:right;">担当：${e(String(_tg.tanto).trim())}</div>
+    <div style="text-align:center;font-size:18pt;font-weight:bold;margin:18mm 0 20mm;">お支払いについて</div>
+    <div>　お世話になっております。</div>
+    ${r.lines.map(x => `<div>　${e(x)}</div>`).join('')}
+    <div style="margin-top:8mm;">　ご確認よろしくお願い致します。</div>
+  </body></html>`;
+}
+function _tgReady() {
+  const r = _tgBuild();
+  if (r.err.length) { alert('まだ出せません。\n\n' + r.err.map(x => '・' + x).join('\n')); return null; }
+  return r;
+}
+function tgPrint() {
+  const r = _tgReady(); if (!r) return;
+  _setPrintTitle(`${r.name} お支払いについて`);
+  printFullHtmlDocument(_tgHtml(r));
+}
+async function tgCopy() {
+  const r = _tgReady(); if (!r) return;
+  const text = _tgText(r);
+  try { await navigator.clipboard.writeText(text); }
+  catch (_) {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0;';
+    document.body.appendChild(ta); ta.select();
+    let ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
+    ta.remove();
+    if (!ok) { showToast('⚠️ コピーできませんでした。表示されている文を選んでコピーしてください', true); return; }
+  }
+  showToast('📋 文をコピーしました');
+}
+
 // 🧾 請求・入金タブの中の切り替え（2026-12-15-01）
 var seikyuTab = 'alert'; // var：読み込み途中で参照されても止まらないように
 function switchSeikyuTab(tab) {
   seikyuTab = tab;
   document.getElementById('uriageViewAlert').style.display = tab === 'alert' ? 'block' : 'none';
   document.getElementById('seikyuViewNyukin').style.display = tab === 'nyukin' ? 'block' : 'none';
+  document.getElementById('seikyuViewTegami').style.display = tab === 'tegami' ? 'block' : 'none';
+  document.getElementById('seikyuTabTegami').className = tab === 'tegami' ? 'btn btn-primary' : 'btn btn-secondary';
+  if (tab === 'tegami') renderTegami();
   document.getElementById('seikyuTabAlert').className = tab === 'alert' ? 'btn btn-primary' : 'btn btn-secondary';
   document.getElementById('seikyuTabNyukin').className = tab === 'nyukin' ? 'btn btn-primary' : 'btn btn-secondary';
   if (tab === 'alert') renderBillingAlert();
