@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-22-01';
+const BUILD_VERSION = '2026-12-23-01';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -16551,7 +16551,7 @@ function exportYayoiTokuisakiCsv(k) {
     if (!kana) warn.push(`${name}（フリガナなし）`);
     let shime = '';
     // 【2026-12-12-09】半金前金（前金メモに「半金」または弥生の名前に「hm」）はふつうの締め日。全額前金だけ99（TWWの弥生と同じ）
-    const hankin = t.zenkin && (/半金/.test(t.zenkinNote || '') || /hm/i.test(t.yayoiName || ''));
+    const hankin = _trHankin(t);
     if (t.zenkin && !hankin) shime = '99';
     else if (t.shimete === '月末締め') shime = '31';
     else { const mm = String(t.shimete || '').match(/^(\d+)日締め$/); if (mm) shime = String(parseInt(mm[1])).padStart(2, '0'); }
@@ -23900,7 +23900,7 @@ function openMitsumoriCopy(id) {
   m.bukkenLink = '';
   m.date = new Date().toISOString().slice(0, 10);
   m.kojiStart = ''; m.kojiEnd = '';
-  m.seikyuNo = ''; m.seikyuDate = ''; m.shiharaiKigen = ''; m.seikyuMemo = ''; delete m.seikyuZenkin; delete m.tesuryoChumon; delete m.yakkan; delete m.houtei;
+  m.seikyuNo = ''; m.seikyuDate = ''; m.shiharaiKigen = ''; m.seikyuMemo = ''; delete m.seikyuZenkin; delete m.zenkinRate; delete m.tesuryoChumon; delete m.yakkan; delete m.houtei;
   m.genkaNinzuu = ''; m.genkaSonota = '';
   const renamed = new Map(MT_COMMENT_RENAMED);
   const cm = [];
@@ -24100,10 +24100,16 @@ function renderMitsumoriModal(m) {
           <input type="date" id="mt_shiharaiKigen" value="${m.shiharaiKigen||''}" style="width:100%;margin-top:3px;padding:7px 8px;background:var(--surface);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:12px;box-sizing:border-box;">
         </div>
       </div>
-      <label style="display:flex;align-items:center;gap:6px;margin-top:8px;font-size:12px;cursor:pointer;">
-        <input type="checkbox" id="mt_seikyuZenkin" ${_mtSeikyuZenkin(m) ? 'checked' : ''} style="width:16px;height:16px;">
-        前金の請求書にする（請求書のタイトルを「御請求書（前金）」にする）<span style="font-size:10px;color:var(--text-muted);">取引先が前金なら最初からチェック</span>
-      </label>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px;font-size:12px;">
+        <span>請求書の種類</span>
+        <select id="mt_zenkinMode" data-new="${m.id ? '' : '1'}" onchange="this.dataset.new='';mtZenkinRender()" style="padding:6px 8px;background:var(--surface);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:12px;">
+          <option value="none" ${_mtZenkinMode(m) === 'none' ? 'selected' : ''}>通常（全額）</option>
+          <option value="full" ${_mtZenkinMode(m) === 'full' ? 'selected' : ''}>全額前金</option>
+          <option value="half" ${_mtZenkinMode(m) === 'half' ? 'selected' : ''}>半金前金（一部を前金で請求）</option>
+        </select>
+        <span id="mt_zenkinRateBox" style="${_mtZenkinMode(m) === 'half' ? '' : 'display:none;'}">前金の割合 <input type="number" id="mt_zenkinRate" value="${m.zenkinRate || 50}" min="1" max="99" step="any" oninput="mtZenkinRender()" style="width:64px;padding:6px 8px;background:var(--surface);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:12px;"> ％</span>
+      </div>
+      <div id="mt_zenkinCalc" style="margin-top:4px;font-size:11px;color:var(--text-muted);"></div>
     </div>
     <div style="margin-bottom:10px;">
       <label style="font-size:11px;color:var(--text-muted);">備考・注意事項（見積書・注文書・注文請書に記載）</label>
@@ -24961,6 +24967,9 @@ function onMtTorihikiChange() {
   // 【2026-12-18-03】新しい見積り：TWW⇔ARKの見積りなら約款のチェックを外す
   const _yk = document.getElementById('mt_yakkan');
   if (_yk && _yk.dataset.new) _yk.checked = _mtYakkanDefault({ id: null, torihiki: document.getElementById('mt_torihiki')?.value || '' });
+  // 【2026-12-23-01】新しい見積り：請求書の種類を、選んだ取引先の前金の設定に合わせる（自分で選んだ後は変えない）
+  const _zm = document.getElementById('mt_zenkinMode');
+  if (_zm && _zm.dataset.new) _zm.value = _mtZenkinMode({ id: null, torihiki: document.getElementById('mt_torihiki')?.value || '' });
   const t = document.getElementById('mt_torihiki')?.value;
   const tanka = getMtTanka(t);
   const ukeEl = document.getElementById('mt_ukeTanka');
@@ -25893,6 +25902,7 @@ function calcMtTotal() {
   window._mtCurrentSubtotal = subtotal;
   window._mtCurrentTax = tax;
   window._mtCurrentTotal = total;
+  mtZenkinRender(); // 【2026-12-23-01】
   _mtRenderCommentWarn();
 
   totalArea.innerHTML = `
@@ -25998,6 +26008,15 @@ async function saveMitsumoriForm(id, type) {
     }
     calcMtTotal(); // 上乗せの額を最新の人工数・人工単価で計算し直す
   }
+  // 【2026-12-23-01】半金前金の割合
+  if (document.getElementById('mt_zenkinMode')?.value === 'half') {
+    const r = parseFloat(document.getElementById('mt_zenkinRate')?.value);
+    if (!(r > 0 && r < 100)) {
+      alert('半金前金の「前金の割合」は、1〜99％で入れてください。');
+      document.getElementById('mt_zenkinRate')?.focus();
+      return;
+    }
+  }
   // 【2026-11-26-05】コメントの矛盾は注意だけ（保存はできる）
   const _cw = _mtCommentConflicts(window._mtComments, window._mtCurrentLines);
   if (_cw.length && !confirm(`コメントに矛盾があります。\n\n${_cw.map(m => '・' + m).join('\n')}\n\nこのまま保存しますか？`)) return;
@@ -26040,7 +26059,8 @@ async function saveMitsumoriForm(id, type) {
     ...(_mtHouteiFromForm() ? { houtei: _mtHouteiFromForm() } : {}), // 【2026-12-22-01】法定福利費（保存した時点の額で固定。チェックなしは項目を作らない）
     memo: document.getElementById('mt_memo')?.value.trim() || '',
     seikyuMemo: document.getElementById('mt_seikyuMemo')?.value.trim() || '',
-    seikyuZenkin: document.getElementById('mt_seikyuZenkin') ? document.getElementById('mt_seikyuZenkin').checked : undefined, // 【2026-12-12-07】
+    seikyuZenkin: document.getElementById('mt_zenkinMode') ? document.getElementById('mt_zenkinMode').value !== 'none' : undefined, // 【2026-12-12-07】前金の請求書か
+    ...(document.getElementById('mt_zenkinMode')?.value === 'half' ? { zenkinRate: parseFloat(document.getElementById('mt_zenkinRate').value) } : {}), // 【2026-12-23-01】半金前金の割合（％）。半金前金のときだけ項目を作る
     genkaNinzuu: document.getElementById('mt_genka_ninzuu')?.value.trim() || '',
     genkaSonota: document.getElementById('mt_genka_sonota')?.value.trim() || '',
     genkaKugidai: document.getElementById('mt_genka_kugidai')?.value.trim() || '',
@@ -27149,12 +27169,58 @@ function _mtSeikyuZenkin(m) {
   const tr = m && m.torihiki ? _baTorihikiRec(m.torihiki) : null;
   return !!(tr && tr.zenkin);
 }
+// 【2026-12-23-01】半金前金：前金の請求書だけをTSASから出す（残金は、完工後に弥生へ全額の売上を入れて締めると、前金の入金が引かれた請求書になる）
+// 半金前金の取引先か（前金メモに「半金」または弥生の名前に「hm」）
+function _trHankin(t) { return !!(t && t.zenkin && (/半金/.test(t.zenkinNote || '') || /hm/i.test(t.yayoiName || ''))); }
+// 請求書の種類：none＝通常／full＝全額前金／half＝半金前金。保存済みの見積りは保存した値のまま（割合が無ければ今までどおり全額）。新しい見積りだけ取引先の設定から決める
+function _mtZenkinMode(m) {
+  if (!_mtSeikyuZenkin(m)) return 'none';
+  if (m.zenkinRate > 0) return 'half';
+  if (!m.id && typeof m.seikyuZenkin !== 'boolean' && _trHankin(_baTorihikiRec(m.torihiki))) return 'half';
+  return 'full';
+}
+// 前金の額：税抜の契約金額 × 割合（四捨五入）＋消費税（四捨五入）
+function _mtZenkinCalc(subtotal, rate) {
+  const net = Math.round((subtotal || 0) * rate / 100);
+  const tax = Math.round(net * 0.1);
+  return { net, tax, total: net + tax };
+}
+// 入力画面の表示（calcMtTotal の最後からも呼ぶ）
+function mtZenkinRender() {
+  const sel = document.getElementById('mt_zenkinMode'), el = document.getElementById('mt_zenkinCalc');
+  if (!sel || !el) return;
+  const box = document.getElementById('mt_zenkinRateBox');
+  if (box) box.style.display = sel.value === 'half' ? '' : 'none';
+  if (sel.value === 'half') {
+    const rate = parseFloat(document.getElementById('mt_zenkinRate')?.value);
+    if (!(rate > 0 && rate < 100)) { el.innerHTML = '<span style="color:#ef5350;">⚠️ 前金の割合を1〜99％で入れてください</span>'; return; }
+    const sub = window._mtCurrentSubtotal || 0;
+    const z = _mtZenkinCalc(sub, rate), all = sub + Math.round(sub * 0.1);
+    el.innerHTML = `前金の請求書 <b>¥${z.total.toLocaleString()}</b>（税込）／残金 ¥${(all - z.total).toLocaleString()} は、完工後に弥生で請求します（TSASの［💴］は前金の請求書だけ。見積りの金額・売上・CSVは全額のまま）`;
+  } else if (sel.value === 'full') {
+    el.innerHTML = '請求書のタイトルが「御請求書（前金）」になります' + (_trHankin(_baTorihikiRec(document.getElementById('mt_torihiki')?.value || '')) ? '<br><span style="color:#ffc107;">⚠️ この取引先は半金前金です</span>' : '');
+  } else el.innerHTML = '';
+}
+// 請求書の合計の下に出す、前金の額の表
+function _mtZenkinTableHtml(z, rate) {
+  const td = 'border:1px solid #999;padding:7px 12px;font-size:13px;';
+  return `
+      <div style="display:flex;justify-content:flex-end;margin:-6px 0 6px;">
+        <table style="width:380px;border-collapse:collapse;">
+          <tr><td style="${td}">前金（ご契約金額の${rate}%・税抜）</td><td style="${td}text-align:right;">¥${z.net.toLocaleString()}</td></tr>
+          <tr><td style="${td}">前金の消費税（10%）</td><td style="${td}text-align:right;">¥${z.tax.toLocaleString()}</td></tr>
+          <tr style="background:#fff9c4;"><td style="border:2px solid #555;padding:9px 12px;font-weight:bold;font-size:16px;">今回ご請求額（前金）</td><td style="border:2px solid #555;padding:9px 12px;text-align:right;font-weight:bold;font-size:17px;">¥${z.total.toLocaleString()}</td></tr>
+        </table>
+      </div>
+      <div style="font-size:12px;color:#333;text-align:right;margin-bottom:14px;">※残金は、工事完了後にあらためてご請求申し上げます</div>`;
+}
 function buildSeikyushoPdfHtml(m) {
   const { lines, subtotal, genbaAddress } = buildMtPdfLines(m);
   // 【2026-12-12-07】消費税は四捨五入・合計＝小計＋消費税（見積書・注文書なども同じ＝buildMtPdfLines）
   const tax = Math.round(subtotal * 0.1);
   const total = subtotal + tax;
   const zenkin = _mtSeikyuZenkin(m);
+  const zen = _mtZenkinMode(m) === 'half' ? _mtZenkinCalc(subtotal, m.zenkinRate || 50) : null; // 【2026-12-23-01】半金前金
   // 【2026-12-17-01】振込手数料は相手負担の一文（弥生の請求明細書と同じ文）。取引先管理の振込手数料が「こちら負担」の取引先には出さない
   const trFee = m.torihiki ? _baTorihikiRec(m.torihiki) : null;
   const feeNote = (trFee && trFee.seikyusaki && trFee.seikyusaki.fee === 'self') ? '' : '<div style="font-size:12px;color:#333;margin:-6px 0 14px;">※振込手数料は貴社にてご負担くださいますようお願い申し上げます</div>';
@@ -27197,12 +27263,12 @@ function buildSeikyushoPdfHtml(m) {
       <table style="width:100%;border-collapse:collapse;margin-bottom:14px;font-size:12.5px;">
         <tr><td style="border:1px solid #999;background:#f4f4f4;padding:7px 10px;width:22%;font-weight:bold;">工事名称</td><td style="border:1px solid #999;padding:7px 10px;" colspan="3">${m.bukken||'　'}</td></tr>
         ${genbaAddress ? `<tr><td style="border:1px solid #999;background:#f4f4f4;padding:7px 10px;font-weight:bold;">工事場所</td><td style="border:1px solid #999;padding:7px 10px;" colspan="3">${genbaAddress}</td></tr>` : ''}
-        <tr><td style="border:1px solid #999;background:#f4f4f4;padding:7px 10px;font-weight:bold;">御請求金額</td><td style="border:1px solid #999;padding:7px 10px;font-weight:bold;font-size:16px;color:#c0392b;" colspan="3">¥${total.toLocaleString()}－（消費税込）</td></tr>
+        <tr><td style="border:1px solid #999;background:#f4f4f4;padding:7px 10px;font-weight:bold;">御請求金額</td><td style="border:1px solid #999;padding:7px 10px;font-weight:bold;font-size:16px;color:#c0392b;" colspan="3">¥${(zen ? zen.total : total).toLocaleString()}－（消費税込）${zen ? `<span style="font-size:12px;font-weight:normal;color:#333;">　前金：ご契約金額 ¥${total.toLocaleString()}（税込）の${m.zenkinRate || 50}%</span>` : ''}</td></tr>
         <tr><td style="border:1px solid #999;background:#f4f4f4;padding:7px 10px;font-weight:bold;">お支払期限</td><td style="border:1px solid #999;padding:7px 10px;" colspan="3">${kigenStr}</td></tr>
       </table>
 
       ${_mtLinesTableHtml(lines, kaisha)}
-      ${_mtTotalsTableHtml(subtotal, tax, total)}
+      ${zen ? _mtTotalsTableHtml(subtotal, tax, total).replace('background:#fff9c4;', '').replace('合　計', 'ご契約金額') + _mtZenkinTableHtml(zen, m.zenkinRate || 50) : _mtTotalsTableHtml(subtotal, tax, total)}
       ${bankBox}
       ${feeNote}
 
