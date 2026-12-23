@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-23-02';
+const BUILD_VERSION = '2026-12-24-01';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -15935,6 +15935,8 @@ function _baCollectJobs(minDone) {
       zenkin: !!(tr && tr.zenkin),
       dekidaka, dekiMonths,
       nyukinDone: !!be.nyukin[sKey],
+      // 【2026-12-24-01】半金前金：残金の請求の印は前金の入金確認の記録の中に持つ（nyukin[キー].zankin）
+      hankin: _trHankin(tr), nyukinDate: (be.nyukin[sKey] || {}).date || '', zankinDone: !!(be.nyukin[sKey] || {}).zankin,
       seikyuDone: _stSeikyu(seikyuData[sKey]) === 'done',
       uriageDone: _stUriage(uriageIraiData[sKey]) === 'done',
       seikyuState: _stSeikyu(seikyuData[sKey]),
@@ -16031,7 +16033,8 @@ function _baCompute(tantoFilter) {
     const cd = _baCloseDay(j.tr);
     // ── 前金：施工前の「経理へ請求依頼」「入金確認」は工事ごとに1枚（期限＝施工開始日）
     if (j.zenkin) {
-      if (!(j.seikyuDone && j.nyukinDone && j.uriageDone) && (j.done >= lookFrom || j.start > today)) separate.zenkin.push(j);
+      const needZankin = j.hankin && j.done >= BA_ZANKIN_FROM; // 【2026-12-24-01】半金前金：完工後に残金の請求（弥生で締める）が要る
+      if (!(j.seikyuDone && j.nyukinDone && j.uriageDone && (!needZankin || j.zankinDone)) && (j.done >= lookFrom || j.start > today)) separate.zenkin.push(j);
       if (j.start >= lookFrom || j.start > today) {
         const pre = { ...j, done: j.start };
         const k1 = `zseikyu|${j.sKey}`, k2 = `nyukin|${j.sKey}`;
@@ -16043,6 +16046,7 @@ function _baCompute(tantoFilter) {
       const bk = _baBuckets(j.done, cd);
       if (j.uriageState === '未売上') addItemDeferred('uriage', j, bk.uDeadline, j.uriageDeferDate, cd, bk.uFrom, bk.uTo);
       else addItem('uriage', j, bk.uDeadline, bk.uFrom, bk.uTo);
+      if (needZankin) addItem('zankin', j, bk.sDeadline, bk.sFrom, bk.sTo);
       return;
     }
     if (cd === null) { if (!(j.seikyuDone && j.uriageDone) && j.done >= lookFrom) separate.noClose.push(j); return; }
@@ -16070,8 +16074,8 @@ function _baCompute(tantoFilter) {
     if (j.seikyuState === '翌月') addItemDeferred('seikyu', j, bk.sDeadline, j.seikyuDeferDate, cd, bk.sFrom, bk.sTo);
     else addItem('seikyu', j, bk.sDeadline, bk.sFrom, bk.sTo);
   });
-  const result = { overdue: [], todo: [], soon: [], separate, today, tantoList };
-  const isDoneFor = (kind, j) => kind === 'uriage' ? j.uriageDone : kind === 'nyukin' ? j.nyukinDone : j.seikyuDone;
+  const result = { overdue: [], todo: [], soon: [], separate, today, tantoList, hankinJobs: allJobs.filter(j => j.hankin) };
+  const isDoneFor = (kind, j) => kind === 'uriage' ? j.uriageDone : kind === 'nyukin' ? j.nyukinDone : kind === 'zankin' ? j.zankinDone : j.seikyuDone;
   buckets.forEach(b => {
     const pending = b.jobs.filter(j => !isDoneFor(b.kind, j));
     if (pending.length === 0) return; // 完了
@@ -16126,9 +16130,31 @@ function _beAfterChange(reopenKey) {
   } catch (e) { console.warn('[出来高] 再描画エラー', e); }
   if (reopenKey && document.getElementById('statusModalOverlay')) openStatusModal(reopenKey);
 }
+// 【2026-12-24-01】半金前金の「残金の請求」（弥生で締めて出す）。この日以降に完工した工事だけが対象（前の分は経理で済んでいるため）
+const BA_ZANKIN_FROM = '2026-12-01';
+function toggleZankin(sKey, fromModal) {
+  const ny = billingExtData.nyukin[sKey];
+  if (!ny) { alert('先に、前金の「入金確認済にする」を押してください。\n\n前金の入金を弥生に入れないで締めると、全額の請求書になります。'); return; }
+  if (ny.zankin) {
+    if (!confirm('「残金の請求済」を取り消しますか？')) return;
+    const { zankin, ...rest } = ny;
+    billingExtData.nyukin[sKey] = rest;
+  } else {
+    billingExtData.nyukin[sKey] = { ...ny, zankin: { date: _beToday() } };
+  }
+  _beAfterChange(fromModal ? sKey : null);
+}
+// カードの［✉️ 前金の手紙］：会社・取引先を入れて手紙の画面を開く
+function baOpenTegami(cardIdx) {
+  const c = (window._baCardRegistry || [])[cardIdx];
+  if (!c) return;
+  const ks = String(c.kaisha).split('/')[0] === 'ARK' ? 'ARK' : 'TWW';
+  _tg = { kaisha: ks, kind: 'zenkin', torihiki: c.torihiki, tanto: TG_TANTO[ks], v: {} };
+  switchSeikyuTab('tegami');
+}
 function toggleNyukin(sKey, fromModal) {
   if (billingExtData.nyukin[sKey]) {
-    if (!confirm('入金確認を取り消しますか？')) return;
+    if (!confirm(billingExtData.nyukin[sKey].zankin ? '入金確認を取り消しますか？\n「残金の請求済」の印も消えます。' : '入金確認を取り消しますか？')) return;
     delete billingExtData.nyukin[sKey];
   } else {
     billingExtData.nyukin[sKey] = { date: _beToday() };
@@ -16990,6 +17016,10 @@ function _beStatusModalSection(groupKey) {
       <div style="flex:1;font-size:12px;"><b style="color:#ffc107;">💰 前金の取引先</b><br><span style="color:var(--text-muted);">施工前に経理へ請求依頼 → 経理に入金を確認したら押してください</span></div>
       <button class="btn ${ny ? 'btn-secondary' : 'btn-primary'}" style="white-space:nowrap;" onclick="toggleNyukin('${escKey}', true)">${ny ? `✓ 入金確認済（${_baMd(ny.date)}）` : '入金確認済にする'}</button>
     </div>`;
+    if (_trHankin(tr)) html += `<div style="border:2px solid ${ny && ny.zankin ? '#2e7d32' : '#ffc107'};border-radius:10px;padding:10px 12px;margin-bottom:10px;display:flex;align-items:center;gap:10px;">
+      <div style="flex:1;font-size:12px;"><b style="color:#ffc107;">💰 半金前金：残金の請求</b><br><span style="color:var(--text-muted);">完工後、弥生に前金の入金と全額の売上を入れて締め、残金の請求書を出したら押してください</span></div>
+      <button class="btn ${ny && ny.zankin ? 'btn-secondary' : 'btn-primary'}" style="white-space:nowrap;" onclick="toggleZankin('${escKey}', true)">${ny && ny.zankin ? `✓ 残金の請求済（${_baMd(ny.zankin.date)}）` : '残金の請求済にする'}</button>
+    </div>`;
   }
   const isDeki = !!billingExtData.dekidakaFlag[groupKey];
   html += `<div style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:10px;">
@@ -17048,10 +17078,12 @@ function renderBillingAlert() {
     uriage:  { label: '📤 売上依頼', color: '#2e7d32' },
     zseikyu: { label: '💰 前金：経理へ請求依頼', color: '#b8860b' },
     nyukin:  { label: '💰 前金：入金確認', color: '#b8860b' },
+    zankin:  { label: '💰 残金の請求（弥生で締める）', color: '#b8860b' },
   };
-  const isDoneFor = (kind, j) => kind === 'uriage' ? j.uriageDone : kind === 'nyukin' ? j.nyukinDone : j.seikyuDone;
+  const isDoneFor = (kind, j) => kind === 'uriage' ? j.uriageDone : kind === 'nyukin' ? j.nyukinDone : kind === 'zankin' ? j.zankinDone : j.seikyuDone;
   const stTag = (j, kind) => {
     if (kind === 'nyukin') return j.nyukinDone ? '<span style="color:#2e7d32;font-weight:700;">✓入金確認済</span>' : '<span style="color:#e53935;font-weight:700;">入金未確認</span>';
+    if (kind === 'zankin') return j.zankinDone ? '<span style="color:#2e7d32;font-weight:700;">✓残金請求済</span>' : '<span style="color:#e53935;font-weight:700;">残金未請求</span>';
     if (kind === 'seikyu' || kind === 'zseikyu') {
       if (j.seikyuDone) return '<span style="color:#1976d2;font-weight:700;">✓請求済</span>';
       if (j.seikyuState === '翌月') return '<span style="color:#7b1fa2;font-weight:700;">↷翌月（未請求）</span>';
@@ -17072,6 +17104,7 @@ function renderBillingAlert() {
   const tantoSpan = j => j.chouseiId != null ? '<span style="white-space:nowrap;font-size:11px;color:var(--text-muted);">📋 売上調整</span>' : `<span style="white-space:nowrap;font-size:11px;${j.tanto ? 'color:var(--accent2);' : 'color:var(--text-muted);'}">👤 ${j.tanto ? esc(j.tanto) : '窓口未設定'}</span>`;
   // 行の操作ボタン：通常＝既存のステータス画面、入金確認・出来高の月＝その場で切り替え
   const actionBtn = (j, kind) => {
+    if (kind === 'zankin') return `<button class="btn ${j.zankinDone ? 'btn-secondary' : 'btn-primary'} btn-sm" style="font-size:10px;padding:2px 8px;white-space:nowrap;" onclick="toggleZankin('${escKey(j.sKey)}')">${j.zankinDone ? '取消' : '残金の請求済にする'}</button>`;
     if (kind === 'nyukin') return `<button class="btn ${j.nyukinDone ? 'btn-secondary' : 'btn-primary'} btn-sm" style="font-size:10px;padding:2px 8px;white-space:nowrap;" onclick="toggleNyukin('${escKey(j.sKey)}')">${j.nyukinDone ? '取消' : '入金確認済にする'}</button>`;
     if (j.dekiYm) {
       const done = kind === 'seikyu' ? j.seikyuDone : j.uriageDone;
@@ -17101,7 +17134,7 @@ function renderBillingAlert() {
     // 【2026-12-12-03】弥生の会社（ARK）の請求カードに［📤 弥生CSV］（このカードの未請求分から弥生用CSVを出す）
     const yyBtn = (b.kind === 'seikyu' && YY_CONF[b.kaisha] && pendingJobs.length)
       ? `<button class="btn btn-secondary btn-sm" style="font-size:12px;padding:5px 12px;" onclick="openYayoiCsvForCard(${cardIdx})">📤 弥生CSV</button>` : '';
-    const showBulk = pendingJobs.length >= 2 || (pendingJobs.length === 1 && b.kind !== 'nyukin' && !pendingJobs[0].dekiYm);
+    const showBulk = b.kind !== 'zankin' && (pendingJobs.length >= 2 || (pendingJobs.length === 1 && b.kind !== 'nyukin' && !pendingJobs[0].dekiYm));
     const bulkBtn = (showBulk || yyBtn)
       ? `<div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:8px;">
           ${yyBtn}
@@ -17113,6 +17146,18 @@ function renderBillingAlert() {
     const dlText = dd < 0 ? `<span style="color:#e53935;font-weight:900;">${isZen && b.kind === 'nyukin' ? '⚠️ 未入金のまま施工開始（' + _baMd(b.deadline) + '）' : `${dlLabel} ${_baMd(b.deadline)}（${-dd}日${isZen ? '経過' : '超過'}）`}</span>`
       : dd === 0 ? `<span style="color:#f57c00;font-weight:900;">${dlLabel} ${_baMd(b.deadline)}（今日）</span>`
       : `<span style="color:var(--text-muted);">${dlLabel} ${_baMd(b.deadline)}（あと${dd}日）</span>`;
+    // 【2026-12-24-01】残金の請求カード：手順・前金の入金がまだの注意・ほかの現場の前金が混ざる注意
+    let zanNote = '';
+    if (b.kind === 'zankin') {
+      const noNy = pendingJobs.filter(j => !j.nyukinDone);
+      const mix = (r.hankinJobs || []).filter(x => x.torihiki === b.torihiki && x.kaisha === b.kaisha && x.nyukinDone && !x.zankinDone && x.nyukinDate <= b.deadline && !b.jobs.some(j => j.sKey === x.sKey));
+      const names = l => l.map(x => esc(x.bukken)).join('、');
+      zanNote = `<div style="font-size:11px;line-height:1.7;margin:6px 0 2px;">
+        弥生に ①前金の入金 ②全額の売上 を入れてから、ふつうに締めてください（金額は契約額の全額・税抜。請求書は前金が引かれた残りになります）。
+        ${noNy.length ? `<div style="color:#e53935;font-weight:700;">⚠️ 前金の入金がまだ確認されていません：${names(noNy)}。このまま締めると全額の請求書になります</div>` : ''}
+        ${mix.length ? `<div style="color:#e53935;font-weight:700;">⚠️ 別の現場の前金も入金済みです：${names(mix)}。この締めの請求からその前金も引かれるので、送る前に経理に確認してください</div>` : ''}
+        <div style="text-align:right;margin-top:4px;"><button class="btn btn-secondary btn-sm" style="font-size:12px;padding:5px 12px;" onclick="baOpenTegami(${cardIdx})">✉️ 前金の手紙</button></div></div>`;
+    }
     const jobsSorted = [...b.jobs].sort((a, c) => a.done.localeCompare(c.done));
     const rows = jobsSorted.map(j => {
       const doneIt = isDoneFor(b.kind, j);
@@ -17143,7 +17188,7 @@ function renderBillingAlert() {
         ${scopeText}　／　未処理 ${b.pendingCount}件 ${formatMoney(b.pendingTotal)}（全${b.jobs.length}件 ${formatMoney(b.total)}）
       </div>
       ${rows}
-      ${bulkBtn}
+      ${zanNote}${bulkBtn}
     </div>`;
   };
   const section = (title, color, list, tone, emptyText) => `
@@ -17182,13 +17227,13 @@ function renderBillingAlert() {
     <div style="margin-top:8px;padding:8px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface2);font-size:12px;line-height:1.7;color:var(--text);">
       <b>使い方</b>　<b>請求・売上依頼</b>：カード単位（取引先・会社・期間ごと）で請求・売上依頼 → カード下の［まとめて済にする］（1件ずつなら各物件の［状態］）。取り消しは各物件の［状態］から。<br>
       <b>ARKの弥生用CSV</b>：締め日が来たら、カードの［📤 弥生CSV］か下の「まだ出していない売上の一覧」から出して、ARKの弥生販売に取り込む（出したものは📤伝票番号が付き、もう一度は出ません）。<br>
-      <span style="color:var(--text-muted);">💰前金：施工開始の10日前から「経理へ請求依頼」「入金確認」を表示（入金確認はカードの［入金確認済にする］で記録）。📊出来高：物件の［状態］で「出来高の物件として管理する」にすると、毎月その月の出来高分を売上依頼・請求のカードに表示します。請求書・売上は会社（TWW／ARK）ごとに分けて表示しています。</span>
+      <span style="color:var(--text-muted);">💰前金：施工開始の10日前から「経理へ請求依頼」「入金確認」を表示（入金確認はカードの［入金確認済にする］で記録）。半金前金は、完工後の締め日に「残金の請求（弥生で締める）」も表示。📊出来高：物件の［状態］で「出来高の物件として管理する」にすると、毎月その月の出来高分を売上依頼・請求のカードに表示します。請求書・売上は会社（TWW／ARK）ごとに分けて表示しています。</span>
     </div>
     ${_yyAlertBlock()}
     ${section('⚠️ 漏れ（期限を過ぎて未処理）', '#e53935', r.overdue, '#e53935', '期限を過ぎた未処理はありません')}
     ${section('🔔 今日やること', '#f57c00', r.todo, '#f57c00', '今日やることはありません')}
     ${section('⏳ 近日（7日以内に期限・完工待ちの工事あり）', 'var(--accent2)', r.soon, 'var(--border)', '7日以内に期限が来るものはありません')}
-    ${simpleList('💰 前金の物件の進捗', '「請求済（経理へ請求依頼）」「入金確認済」「売上済」の3つがそろうと、この一覧から消えます。', r.separate.zenkin, true)}
+    ${simpleList('💰 前金の物件の進捗', '「請求済（経理へ請求依頼）」「入金確認済」「売上済」の3つ（半金前金は「残金の請求済」も）がそろうと、この一覧から消えます。', r.separate.zenkin, true)}
     ${simpleList('❓ 締め日が未設定の取引先の物件', '取引先管理で締め日を設定すると、上のアラートに表示されるようになります（未処理のみ表示）。', r.separate.noClose, false)}
   `;
 }
@@ -27377,7 +27422,7 @@ function buildSeikyushoPdfHtml(m) {
   const bankBox = hasBankInfo ? `
       <div style="border:1px solid #999;padding:10px 14px;font-size:12px;color:#333;line-height:1.9;margin-bottom:14px;">
         <strong style="font-size:13px;">お振込先</strong>
-        <div>${ci.bankName||''}　${ci.branchName ? ci.branchName+'支店' : ''}　${ci.accountType||'普通'}　${ci.accountNumber||''}</div>
+        <div>${ci.bankName||''}　${ci.branchName ? (/(支店|本店|営業部|出張所)$/.test(ci.branchName) ? ci.branchName : ci.branchName+'支店') : ''}　${ci.accountType||'普通'}　${ci.accountNumber||''}</div>
         <div>口座名義：${ci.accountHolder||''}</div>
         ${ci.registNo ? '<div>登録番号：'+ci.registNo+'</div>' : ''}
       </div>` : `
