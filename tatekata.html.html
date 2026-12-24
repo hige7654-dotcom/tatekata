@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-24-01';
+const BUILD_VERSION = '2026-12-24-02';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -21599,7 +21599,7 @@ function toggleSeikyu(groupKey) {
   // 【バグ修正】年間ビュー中は renderUriage、月次ビュー中は renderUriageMonth を呼ぶ
   if (document.getElementById('page-uriage').classList.contains('active')) {
     if (uriageTab === 'month') renderUriageMonth(); else renderUriage();
-  }
+  } else _billingAlertRefreshHook(); // 【2026-12-24-02】請求アラートは 12-15-01 で「請求・入金」に移したので、ここでも描き直す（［状態］で済にしても一覧がすぐ変わらなかった）
 }
 
 // 請求日保存
@@ -21683,7 +21683,7 @@ function toggleUriageIrai(groupKey) {
   // 【バグ修正】年間ビュー中は renderUriage、月次ビュー中は renderUriageMonth を呼ぶ
   if (document.getElementById('page-uriage').classList.contains('active')) {
     if (uriageTab === 'month') renderUriageMonth(); else renderUriage();
-  }
+  } else _billingAlertRefreshHook(); // 【2026-12-24-02】請求アラートは 12-15-01 で「請求・入金」に移したので、ここでも描き直す（［状態］で済にしても一覧がすぐ変わらなかった）
 }
 
 // 売上依頼コメント保存
