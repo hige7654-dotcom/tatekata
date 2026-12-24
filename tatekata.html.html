@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-24-02';
+const BUILD_VERSION = '2026-12-24-04';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -9466,7 +9466,7 @@ function addBukken() {
   const mitumori = document.getElementById('m_mitumori').value;
   const mitumori_month = document.getElementById('m_mitumori_month').value;
   const mitumori_extra = document.getElementById('m_mitumori_extra').value;
-  const extra_date = mitumori_extra ? new Date().toISOString().slice(0,10) : '';
+  const extra_date = mitumori_extra ? _beToday() : '';
   const bukkenLeader = document.getElementById('m_bukken_leader').value;
   const mitsumoriTanto = document.getElementById('m_mitsumori_tanto').value;
   const aiteTanto = document.getElementById('m_aite_tanto').value.trim();
@@ -11422,7 +11422,7 @@ function computeRetiredStatus(s, todayStr) {
 }
 function syncShokuninRetiredStatus() {
   if (!Array.isArray(shokunin)) return;
-  const todayStr = new Date().toISOString().slice(0,10);
+  const todayStr = _beToday();
   shokunin.forEach(s => { s.retired = computeRetiredStatus(s, todayStr); });
 }
 
@@ -12547,7 +12547,7 @@ function saveRekkaaOrderForm() {
     workContent: document.getElementById('rko_workContent').value.trim() || '建方レッカー作業',
     workDate,
     inspectionDate: document.getElementById('rko_inspectionDate').value || workDate,
-    orderDate: existing ? existing.orderDate : new Date().toISOString().slice(0,10),
+    orderDate: existing ? existing.orderDate : _beToday(),
     price: newPrice,
     originalPrice: status === 'cancelled_paid' ? originalPrice : null,
     cancelReason: status === 'cancelled_free' ? document.getElementById('rko_cancelReason').value.trim() : (existing ? (existing.cancelReason||'') : ''),
@@ -13125,7 +13125,7 @@ function saveKobetsuOrderForm() {
     tantoKo: document.getElementById('kbo_tantoKo').value,
     tantoOtsu: document.getElementById('kbo_tantoOtsu').value,
     memo: document.getElementById('kbo_memo').value.trim(),
-    orderDate: existing ? existing.orderDate : new Date().toISOString().slice(0,10),
+    orderDate: existing ? existing.orderDate : _beToday(),
     sent: existing ? !!existing.sent : false,
     sentDate: existing ? (existing.sentDate || '') : '',
     acceptedDate: existing ? (existing.acceptedDate || '') : '',
@@ -13166,7 +13166,7 @@ function updateKobetsuOrderField(orderId, field, value) {
   // 発注書を送付済みにした時点で、原本性維持のため内容をロックする
   if (field === 'sent' && value === true && !o.locked) {
     o.locked = true;
-    o.sentDate = o.sentDate || new Date().toISOString().slice(0,10);
+    o.sentDate = o.sentDate || _beToday();
   }
   saveKobetsuOrder();
   renderKobetsuOrderList();
@@ -13921,7 +13921,7 @@ function renderChouseiList(filterMonth) {
 function toggleChouseiUriage(id) {
   const c = chouseiData.find(x => x.id === id);
   if (!c) return;
-  const today = new Date().toISOString().slice(0,10);
+  const today = _beToday();
   const state = c.uriage ? (c.uriage.state || 'done') : null;
   if (!c.uriage) {
     c.uriage = { state: 'done', date: today };
@@ -13940,7 +13940,7 @@ function toggleChouseiUriage(id) {
 function toggleChouseiSeikyu(id) {
   const c = chouseiData.find(x => x.id === id);
   if (!c) return;
-  const today = new Date().toISOString().slice(0,10);
+  const today = _beToday();
   const state = c.seikyu ? (c.seikyu.state || 'done') : null;
   if (!c.seikyu) {
     c.seikyu = { state: 'done', date: today };
@@ -14162,7 +14162,7 @@ function saveJinkoTankaHistory(history) {
 // dateStr未指定の場合は今日時点の単価を返す
 function getJinkoTanka(dateStr) {
   const history = getJinkoTankaHistory();
-  const targetMonth = dateStr ? dateStr.slice(0, 7) : new Date().toISOString().slice(0, 7);
+  const targetMonth = dateStr ? dateStr.slice(0, 7) : _beToday().slice(0, 7);
   let amount = history[0].amount;
   for (const h of history) {
     if (!h.from || h.from <= targetMonth) {
@@ -16119,6 +16119,7 @@ function setBillingAlertLookback(v) {
 }
 
 // ── フェーズ2：前金の入金確認・出来高の印・出来高の月ごとの状態（保存先：tatekata_billing_ext）
+// 今日の日付（日本時間）。toISOString() は世界標準時なので、朝9時より前だと前の日になる（2026-12-24-03・04 でほかの日付も全部こちらに。今日の日付はこれを使う）
 function _beToday() { return _baYmd(new Date()); }
 function _beAfterChange(reopenKey) {
   saveBillingExt();
@@ -18057,7 +18058,7 @@ function switchUriageTab(tab) {
     const from = document.getElementById('customDateFrom');
     const to = document.getElementById('customDateTo');
     if (!from.value) from.value = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-01`;
-    if (!to.value) to.value = now.toISOString().slice(0,10);
+    if (!to.value) to.value = _beToday();
   }
 }
 
@@ -19867,7 +19868,7 @@ function saveEditBukken() {
       const oldExtra = bukkenData[idx]?.mitumori_extra;
       // 追加売上が新しく入力・変更された場合は今日の日付を設定
       return newExtra && newExtra !== String(oldExtra || '')
-        ? new Date().toISOString().slice(0,10)
+        ? _beToday()
         : (bukkenData[idx]?.extra_date || '');
     })(),
     ninzuu: document.getElementById('e_ninzuu').value,
@@ -21580,7 +21581,7 @@ function toggleUriageIraiInModal(groupKey) {
 // 請求トグル
 function toggleSeikyu(groupKey) {
   const cur = seikyuData[groupKey];
-  const today = new Date().toISOString().slice(0,10);
+  const today = _beToday();
   const state = _stSeikyu(cur);
   const comment = cur ? (cur.comment || '') : '';
   if (!state) {
@@ -21627,7 +21628,7 @@ function saveUriageIraiDate(groupKey, value) {
 // 請求コメント保存
 function saveSeikyuComment(groupKey, value) {
   if (!seikyuData[groupKey]) {
-    seikyuData[groupKey] = { done: false, state: null, date: new Date().toISOString().slice(0,10), comment: value };
+    seikyuData[groupKey] = { done: false, state: null, date: _beToday(), comment: value };
   } else {
     seikyuData[groupKey].comment = value;
   }
@@ -21638,7 +21639,7 @@ function saveSeikyuComment(groupKey, value) {
 // 請求担当者保存
 function saveSeikyuTanto(groupKey, value) {
   if (!seikyuData[groupKey]) {
-    seikyuData[groupKey] = { done: false, state: null, date: new Date().toISOString().slice(0,10), tanto: value };
+    seikyuData[groupKey] = { done: false, state: null, date: _beToday(), tanto: value };
   } else {
     seikyuData[groupKey].tanto = value;
   }
@@ -21651,7 +21652,7 @@ function saveSeikyuTanto(groupKey, value) {
 // 売上依頼担当者保存
 function saveUriageIraiTanto(groupKey, value) {
   if (!uriageIraiData[groupKey]) {
-    uriageIraiData[groupKey] = { done: false, state: null, date: new Date().toISOString().slice(0,10), tanto: value };
+    uriageIraiData[groupKey] = { done: false, state: null, date: _beToday(), tanto: value };
   } else {
     uriageIraiData[groupKey].tanto = value;
   }
@@ -21664,7 +21665,7 @@ function saveUriageIraiTanto(groupKey, value) {
 // 売上依頼トグル
 function toggleUriageIrai(groupKey) {
   const cur = uriageIraiData[groupKey];
-  const today = new Date().toISOString().slice(0,10);
+  const today = _beToday();
   const state = _stUriage(cur);
   const comment = cur ? (cur.comment || '') : '';
   if (!state) {
@@ -21689,7 +21690,7 @@ function toggleUriageIrai(groupKey) {
 // 売上依頼コメント保存
 function saveUriageIraiComment(groupKey, value) {
   if (!uriageIraiData[groupKey]) {
-    uriageIraiData[groupKey] = { done: false, state: null, date: new Date().toISOString().slice(0,10), comment: value };
+    uriageIraiData[groupKey] = { done: false, state: null, date: _beToday(), comment: value };
   } else {
     uriageIraiData[groupKey].comment = value;
   }
@@ -22242,7 +22243,7 @@ function bulkArchiveAllSeikyuUriageOrphans() {
   const blob = new Blob([JSON.stringify(archive, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  const ts = new Date().toISOString().slice(0,10);
+  const ts = _beToday();
   a.href = url;
   a.download = `seikyu_uriage_ghost_backup_${ts}.json`;
   document.body.appendChild(a);
@@ -24059,7 +24060,7 @@ async function saveShanaiMt() {
 
 // --- モーダルを開く ---
 function openMitsumoriNew(type) {
-  const today = new Date().toISOString().slice(0,10);
+  const today = _beToday();
   const defaultKaisha = (currentKaisha === 'TWW' || currentKaisha === 'ARK') ? currentKaisha : 'TWW';
   const m = { id: null, type, kaisha: defaultKaisha, torihiki: '', bukken: '', date: today, items: [], total: 0, bukkenLink: '', memo: '' };
   renderMitsumoriModal(m);
@@ -24086,7 +24087,7 @@ function openMitsumoriCopy(id) {
   m.status = 'draft';
   m.bukken = '';
   m.bukkenLink = '';
-  m.date = new Date().toISOString().slice(0, 10);
+  m.date = _beToday();
   m.kojiStart = ''; m.kojiEnd = '';
   m.seikyuNo = ''; m.seikyuDate = ''; m.shiharaiKigen = ''; m.seikyuMemo = ''; delete m.seikyuZenkin; delete m.zenkinRate; delete m.tesuryoChumon; delete m.yakkan; delete m.houtei;
   m.genkaNinzuu = ''; m.genkaSonota = '';
