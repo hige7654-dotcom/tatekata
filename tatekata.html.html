@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-24-04';
+const BUILD_VERSION = '2026-12-25-01';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -16423,6 +16423,13 @@ function _yyCollect(k) {
   return out;
 }
 // Shift_JISにできない文字：よく出るものは置き換え、それ以外は止める
+// 【2026-12-25-01】弥生の商品名＝見積りの品名＋備考（施工範囲など。例「基本建て方費（在来工法 平屋）　土台敷き～野地まで」）
+//   ONEが見積書を見て手入力していた形に合わせる。合わせて80文字（弥生の商品名の上限）を超えるときは品名だけ
+function _yyItemName(l) {
+  const nm = _yySjisFix(l[0]), bk = _yySjisFix(l[5]);
+  const both = bk && !nm.includes(bk) ? `${nm}　${bk}` : nm;
+  return both.length <= 80 ? both : nm;
+}
 function _yySjisFix(s) { return String(s ?? '').replace(/〜/g, '～').replace(/—/g, '―').replace(/¥/g, '￥').replace(/[\r\n\t]+/g, ' ').trim(); }
 function _yyUnmappable(str) {
   const bad = new Set();
@@ -16477,7 +16484,7 @@ function _yyCheck(it, prac, linkedIds) {
     if (sum !== (p.subtotal || 0)) errs.push(`明細の合計 ${formatMoney(sum)} と見積りの小計 ${formatMoney(p.subtotal || 0)} が合いません`);
     if (p.lines.some(l => !Number.isInteger(Number(l[4])))) errs.push('明細の金額に小数があります');
     if (p.lines.some(l => isNaN(Number(l[1])) || isNaN(Number(l[3])))) errs.push('明細の数量か単価が数字ではありません');
-    const names = [...p.lines.map(l => _yySjisFix(l[0])), _yyTekiyo(it)];
+    const names = [...p.lines.map(l => _yyItemName(l)), _yyTekiyo(it)]; // 【2026-12-25-01】備考も入れた商品名で確認
     if (names.some(n => n.length > 80)) errs.push('品名か物件名が80文字を超えています');
     const bad = _yyUnmappable(names.join(''));
     if (bad) errs.push(`弥生に送れない文字があります：${bad}`);
@@ -16510,7 +16517,7 @@ function _yyRows(it, p, no, opt) {
     const q = _yyNum(l[1]), t = _yyNum(l[3]);
     let kubun = '1', qty = q.n, tanka = t.n;
     if (amt < 0) { kubun = '3'; qty = -Math.abs(q.n || 1); tanka = Math.abs(t.n); }
-    rows.push([...head, String(i + 1), kubun, YY_SHOHIN, '', _yySjisFix(l[0]), '13', '', '0', '0', '',
+    rows.push([...head, String(i + 1), kubun, YY_SHOHIN, '', _yyItemName(l), '13', '', '0', '0', '',
       qty.toFixed(q.dec), tanka.toFixed(t.dec), String(amt), '', String(amt), '0', '0', '', String(q.dec), String(t.dec),
       '', '', '', '', '', '', ...tail]);
   });
