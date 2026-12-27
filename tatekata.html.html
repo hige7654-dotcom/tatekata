@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-27-05';
+const BUILD_VERSION = '2026-12-27-06';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -2308,7 +2308,7 @@ firebase.initializeApp({
         </label>
         <label style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:400;cursor:pointer;margin-top:6px;padding:8px 10px;background:rgba(66,165,245,0.08);border:1px solid rgba(66,165,245,0.3);border-radius:6px;width:fit-content;">
           <input type="checkbox" id="t_senyoNoWait" style="width:16px;height:16px;cursor:pointer;">
-          <span><b style="color:#42a5f5;">📮 専用請求書が届くのを待たない（例外）</b><br><span style="font-size:11px;color:var(--text-muted);">ふつうは付けません。専用請求書の取引先は、［届いた］を押すまで弥生CSVに出せません（ARK）。待たなくてよい取引先だけ付けます</span></span>
+          <span><b style="color:#42a5f5;">📮 専用請求書が届くのを待たない（例外）</b><br><span style="font-size:11px;color:var(--text-muted);">ふつうは付けません。専用請求書の取引先は、［届いた］を押すまで「専用請求書待ち」に出ます（ARKは弥生CSVにも出せません）。待たなくてよい取引先だけ付けます</span></span>
         </label>
       </div>
     </div>
@@ -2544,7 +2544,7 @@ firebase.initializeApp({
             </label>
             <label style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:400;cursor:pointer;margin-top:6px;padding:8px 10px;background:rgba(66,165,245,0.08);border:1px solid rgba(66,165,245,0.3);border-radius:6px;width:fit-content;">
               <input type="checkbox" id="te_senyoNoWait" style="width:16px;height:16px;cursor:pointer;">
-              <span><b style="color:#42a5f5;">📮 専用請求書が届くのを待たない（例外）</b><br><span style="font-size:11px;color:var(--text-muted);">ふつうは付けません。専用請求書の取引先は、［届いた］を押すまで弥生CSVに出せません（ARK）。待たなくてよい取引先だけ付けます</span></span>
+              <span><b style="color:#42a5f5;">📮 専用請求書が届くのを待たない（例外）</b><br><span style="font-size:11px;color:var(--text-muted);">ふつうは付けません。専用請求書の取引先は、［届いた］を押すまで「専用請求書待ち」に出ます（ARKは弥生CSVにも出せません）。待たなくてよい取引先だけ付けます</span></span>
             </label>
           </div>
         </div>
@@ -15867,18 +15867,18 @@ function _baBuckets(doneDate, closeDay) {
   };
 }
 
-// 【2026-12-27-04】専用請求書待ち。専用請求書の取引先は全部待つ（きむらさん 12/27）。待たない取引先だけ例外のチェックを付ける。ARKの工事だけ（TWWは経理が請求するため）
+// 【2026-12-27-04】専用請求書待ち。専用請求書の取引先は全部待つ（きむらさん 12/27）。待たない取引先だけ例外のチェックを付ける。ARK・TWWとも（2026-12-27-06。TWWは弥生CSVを使わないので、一覧と請求済の確認だけ）
 // 届いた記録：billingExtData.senyo[キー] = { date, by }。キー＝工事は請求キー、出来高は「請求キー|月」、売上調整は CHOUSEI|id
 function _senyoKey(it) { return it.dekiYm ? `${it.sKey}|${it.dekiYm}` : it.sKey; }
 function _senyoTr(t) { return !!(t && t.senyoSeikyu && !t.senyoNoWait); }
-function _senyoWait(it) { return !!(it && _senyoTr(it.tr) && it.kaisha === 'ARK' && it.sKey && !it.seikyuDone && !(billingExtData.senyo || {})[_senyoKey(it)]); }
+function _senyoWait(it) { return !!(it && _senyoTr(it.tr) && it.sKey && !it.seikyuDone && !(billingExtData.senyo || {})[_senyoKey(it)]); }
 function _dlWithDefer(done, cd, defer) {
   let dl = _baBuckets(done, cd).sDeadline;
   if (defer && defer.slice(0, 7) >= dl.slice(0, 7)) dl = _baBuckets(_baAddDays(defer > dl ? defer : dl, 1), cd).sDeadline;
   return dl;
 }
 function _senyoAutoDefer(j) {
-  if (!_senyoTr(j.tr) || j.kaisha !== 'ARK' || j.chouseiId != null || j.dekidaka || j.zenkin || j.seikyuDone || !j.done) return '';
+  if (!_senyoTr(j.tr) || j.chouseiId != null || j.dekidaka || j.zenkin || j.seikyuDone || !j.done) return '';
   const cd = _baCloseDay(j.tr); if (cd === null) return '';
   const got = (billingExtData.senyo || {})[j.sKey];
   const eff = got ? got.date : _baYmd(new Date());
@@ -15887,10 +15887,10 @@ function _senyoAutoDefer(j) {
 function senyoGot(key, name, fromStatus) {
   const all = billingExtData.senyo || (billingExtData.senyo = {});
   if (all[key]) {
-    if (!confirm(`「${name}」の専用請求書を「届いていない」に戻しますか？\n（弥生CSVに出せなくなります）`)) return;
+    if (!confirm(`「${name}」の専用請求書を「届いていない」に戻しますか？\n（「専用請求書待ち」に戻ります）`)) return;
     delete all[key];
   } else {
-    if (!confirm(`「${name}」の専用請求書は、本当に手元に届いていますか？\n\n［OK］＝届いた（弥生CSVに出せるようになります）\n［キャンセル］＝まだ届いていない`)) return;
+    if (!confirm(`「${name}」の専用請求書は、本当に手元に届いていますか？\n\n［OK］＝届いた（請求の依頼に進めます）\n［キャンセル］＝まだ届いていない`)) return;
     all[key] = { date: _baYmd(new Date()), by: _yyUser() };
   }
   saveBillingExt();
@@ -15900,8 +15900,8 @@ function senyoGot(key, name, fromStatus) {
   if (!fromStatus && m && m.classList.contains('open') && window._yyM) _yyRender();
   if (fromStatus) openStatusModal(fromStatus);
 }
-function senyoGotAll(torihiki) {
-  const l = (window._senyoList || []).filter(j => j.torihiki === torihiki && _senyoWait(j)); if (!l.length) return;
+function senyoGotAll(torihiki, kaisha) {
+  const l = (window._senyoList || []).filter(j => j.torihiki === torihiki && j.kaisha === kaisha && _senyoWait(j)); if (!l.length) return;
   if (!confirm(`${torihiki} の次の${l.length}件の専用請求書は、全部手元に届いていますか？\n\n${l.map(j => `・${j.bukken}　${formatMoney(j.amount)}`).join('\n')}\n\n1件でも届いていないものがあれば［キャンセル］を押して、1件ずつ［届いた］を押してください。`)) return;
   const all = billingExtData.senyo || (billingExtData.senyo = {});
   l.forEach(j => { all[_senyoKey(j)] = { date: _baYmd(new Date()), by: _yyUser() }; });
@@ -15923,17 +15923,18 @@ function _senyoAlertBlock() {
   _baCollectJobs(YY_MIN_DONE).forEach(j => {
     if (j.dekidaka) j.dekiMonths.forEach(m => list.push({ ...j, dekiYm: m.ym, done: m.lastWork, amount: m.amount, seikyuDone: m.seikyuDone })); else list.push(j);
   });
-  const w = list.filter(j => j.done <= today && _senyoWait(j)).sort((a, b) => a.torihiki.localeCompare(b.torihiki, 'ja') || a.done.localeCompare(b.done));
-  const cnt = {}; w.forEach(j => { cnt[j.torihiki] = (cnt[j.torihiki] || 0) + 1; });
+  const w = list.filter(j => j.done <= today && _senyoWait(j)).sort((a, b) => a.kaisha.localeCompare(b.kaisha) || a.torihiki.localeCompare(b.torihiki, 'ja') || a.done.localeCompare(b.done));
+  const ck = j => `${j.kaisha}|${j.torihiki}`;
+  const cnt = {}; w.forEach(j => { cnt[ck(j)] = (cnt[ck(j)] || 0) + 1; });
   const over = j => { const cd = _baCloseDay(j.tr); if (cd === null) return ''; const dl = _baBuckets(j.done, cd).sDeadline; return dl < today ? `<br><span style="color:#e53935;font-weight:700;">⚠️ ${_baMd(dl)}締めを過ぎています。届いていないか、取引先に確かめてください（次の締めに回しています）</span>` : ''; };
   if (!w.length) return '';
   window._senyoList = w;
   const days = d => Math.round((new Date(today + 'T00:00:00') - new Date(d + 'T00:00:00')) / 86400000);
   return `<div class="card" style="margin-top:8px;padding:10px 14px;border-left:4px solid #42a5f5;">
     <div style="font-size:14px;font-weight:900;color:#42a5f5;">📮 専用請求書待ち（${w.length}件）</div>
-    <div style="font-size:11px;color:var(--text-muted);">専用請求書が手元に届いたら［届いた］を押してください。押すまで弥生CSVには出せません</div>
-    ${w.map((j, i) => `${cnt[j.torihiki] > 1 && (!i || w[i - 1].torihiki !== j.torihiki) ? `<div style="font-size:12px;padding:6px 0 2px;border-top:1px solid var(--border);"><b>${esc(j.torihiki)}</b>　<button class="btn btn-secondary btn-sm" style="font-size:11px;padding:3px 10px;" onclick="senyoGotAll('${_jsq(j.torihiki)}')">📮 この取引先の${cnt[j.torihiki]}件をまとめて「届いた」</button></div>` : ''}<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;padding:5px 0;border-top:1px dashed var(--border);">
-      <span style="flex:1;min-width:200px;">${esc(j.torihiki)}｜<b>${esc(j.bukken)}</b>${j.dekiYm ? `（${parseInt(j.dekiYm.slice(5))}月出来高）` : ''}（${esc(j.kaisha)}）　完工 ${_baMd(j.done)}・<b style="color:${days(j.done) >= 30 ? '#e53935' : 'inherit'};">${days(j.done)}日たちました</b>${over(j)}</span>
+    <div style="font-size:11px;color:var(--text-muted);">完工したけれど、専用請求書がまだ届いていない工事です。<b>手元に届いたら［届いた］</b>を押し、そのあと、いつもどおり請求の依頼をして「請求済」にしてください</div>
+    ${w.map((j, i) => `${!i || w[i - 1].kaisha !== j.kaisha ? `<div style="font-size:13px;font-weight:900;margin-top:8px;color:${j.kaisha === 'ARK' ? '#66bb6a' : '#42a5f5'};">${esc(j.kaisha)}（${w.filter(x => x.kaisha === j.kaisha).length}件）</div>` : ''}${cnt[ck(j)] > 1 && (!i || ck(w[i - 1]) !== ck(j)) ? `<div style="font-size:12px;padding:6px 0 2px;border-top:1px solid var(--border);"><b>${esc(j.torihiki)}</b>　<button class="btn btn-secondary btn-sm" style="font-size:11px;padding:3px 10px;" onclick="senyoGotAll('${_jsq(j.torihiki)}','${_jsq(j.kaisha)}')">📮 この取引先の${cnt[ck(j)]}件をまとめて「届いた」</button></div>` : ''}<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;padding:5px 0;border-top:1px dashed var(--border);">
+      <span style="flex:1;min-width:200px;">${esc(j.torihiki)}｜<b>${esc(j.bukken)}</b>${j.dekiYm ? `（${parseInt(j.dekiYm.slice(5))}月出来高）` : ''}　完工 ${_baMd(j.done)}・<b style="color:${days(j.done) >= 30 ? '#e53935' : 'inherit'};">${days(j.done)}日たちました</b>${over(j)}</span>
       <span style="font-family:'DM Mono',monospace;">${formatMoney(j.amount)}</span>
       <button class="btn btn-primary btn-sm" style="font-size:11px;padding:3px 10px;" onclick="senyoGot('${_jsq(_senyoKey(j))}','${_jsq(j.bukken)}')">📮 届いた</button>
     </div>`).join('')}
@@ -17502,10 +17503,10 @@ function _beStatusModalSection(groupKey) {
     </div>`;
   }
   const isDeki = !!billingExtData.dekidakaFlag[groupKey];
-  if (_senyoTr(tr) && !isDeki && bukkenData.some(b => b.torihiki === torihiki && b.bukken === bukken && b.kaisha === 'ARK')) { // 【2026-12-27-04】
+  if (_senyoTr(tr) && !isDeki) { // 【2026-12-27-04】
     const got = (billingExtData.senyo || {})[groupKey];
     html += `<div style="border:2px solid ${got ? '#2e7d32' : '#42a5f5'};border-radius:10px;padding:10px 12px;margin-bottom:10px;display:flex;align-items:center;gap:10px;">
-      <div style="flex:1;font-size:12px;"><b style="color:#42a5f5;">📮 専用請求書が届くまで待つ取引先</b><br><span style="color:var(--text-muted);">届いたら押してください。押すまで弥生CSVには出せません</span></div>
+      <div style="flex:1;font-size:12px;"><b style="color:#42a5f5;">📮 専用請求書が届くまで待つ取引先</b><br><span style="color:var(--text-muted);">届いたら押してください。届くまでは請求の依頼をしません</span></div>
       <button class="btn ${got ? 'btn-secondary' : 'btn-primary'}" style="white-space:nowrap;" onclick="senyoGot('${escKey}','${_jsq(bukken)}','${escKey}')">${got ? `✓ 届いた（${_baMd(got.date)}）` : '届いた'}</button>
     </div>`;
   }
