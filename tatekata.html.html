@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-27-02';
+const BUILD_VERSION = '2026-12-27-03';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -16839,6 +16839,8 @@ function _yyList() {
   }).filter(r => M.keys || !r.cov); // 一覧：見積りの［CSV］で全部出したものは出さない
 }
 function _yyRender() {
+  // 【2026-12-27-03】描き直しても、見ていた場所を保つ（見積りをつなぐたびに一番上へ戻っていた）
+  const _keep = ['yyListBox', 'yyModal'].map(id => (document.getElementById(id) || {}).scrollTop || 0);
   const M = window._yyM; if (!M) return;
   const st = _yySt(M.k);
   const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -16870,7 +16872,7 @@ function _yyRender() {
         : r.out ? `<span style="color:#1976d2;font-weight:700;">出力済 ${esc(r.out.no)}（${r.out.at ? _baMd(r.out.at.slice(0, 10)) : ''}）→ もう一度出すと弥生で2倍になります</span>`
         : r.cov ? `<span style="color:#1976d2;font-weight:700;">見積りの［CSV］で出力済（${r.cov.map(o => esc(o.no)).join('・')}）→ もう一度出すと弥生で2倍になります</span>`
         : r.mtOut ? `<span style="color:#e53935;font-weight:700;">同じ見積りが別の売上で出力済（${esc(r.mtOut.no)}・${esc(r.mtOut.bk)}）</span>` : '';
-      return `<div style="display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-top:1px dashed var(--border);font-size:12px;">
+      return `<div class="yy-row" data-i="${i}" style="display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-top:1px dashed var(--border);font-size:12px;">
         <input type="checkbox" class="yy-sel" data-i="${i}" ${dis ? 'disabled' : ''} ${!dis && M.sel.has(it.key) ? 'checked' : ''} onchange="_yyToggle(${i}, this.checked)" style="width:16px;height:16px;margin-top:2px;">
         <span style="flex:1;min-width:0;">
           <span style="color:var(--text-muted);">${it.dl ? _baMd(it.dl) + '締め' : '締め未設定'}</span>　${esc(it.torihiki)}｜<b>${esc(it.bukken)}</b> ${kindLabel(it)}
@@ -16900,8 +16902,9 @@ function _yyRender() {
     body = `<div style="font-size:11px;color:var(--text-muted);margin-bottom:6px;line-height:1.6;">${M.title ? `<b style="color:var(--text);">${esc(M.title)}</b><br>` : ''}1件＝弥生の売上伝票1枚（伝票日付＝完工日・税抜・最後に物件名の行）。出力すると「出力済」になり、この一覧に出なくなります。<br>
       ${M.mtId != null ? 'この見積りの明細で伝票を1枚作ります（追加工事の見積りは、その見積りの［CSV］で別の伝票になります）。<br>' : ''}${(M.keys || M.mtId != null) ? '' : `まだ弥生に出していない売上です（締めの早い順）。出すものにチェックを入れてください。${hidden ? `<br>切り替え前（${YY_CONF[M.k].from.replace(/-/g, '/')}より前の締め＝${YY_CONF[M.k].before}）の${hidden}件は出しません。` : ''}`}</div>
       ${M.prac ? '<div style="font-size:12px;font-weight:700;color:#fff;background:#6d4c41;border-radius:6px;padding:4px 8px;margin-bottom:6px;">🧪 練習用：出力済の印を付けません・伝票番号は 99000001〜の練習用の番号（このPCで続き番号）・得意先コードは14桁・切り替え前の売上も出せます。本番の弥生には取り込まないでください</div>' : ''}
-      ${_yyStoppedBox(list)}
-      <div style="max-height:46vh;overflow-y:auto;">${rows || '<div style="font-size:12px;color:var(--text-muted);padding:6px 0;">出す売上はありません</div>'}</div>
+      <div id="yyStopBox"></div>
+      ${_yyFltBar(list)}
+      <div id="yyListBox" style="max-height:48vh;overflow-y:auto;">${rows || '<div style="font-size:12px;color:var(--text-muted);padding:6px 0;">出す売上はありません</div>'}</div>
       <div id="yySum" style="font-size:12px;margin-top:8px;text-align:right;"></div>
       <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:8px;font-size:12px;">
         <label style="display:flex;align-items:center;gap:4px;cursor:pointer;margin:0;"><input type="checkbox" ${M.prac ? 'checked' : ''} onchange="_yySetPrac(this.checked)" style="width:16px;height:16px;"> 🧪 練習用に出す</label>
@@ -16920,6 +16923,68 @@ function _yyRender() {
     ${body}
   </div>`;
   ov.classList.add('open');
+  _yyFltApply();
+  ['yyListBox', 'yyModal'].forEach((id, i) => { const e = document.getElementById(id); if (e) e.scrollTop = _keep[i]; });
+}
+// 【2026-12-27-03】一覧の絞り込み（締め・文字・直すものだけ・選んだものだけ）。M.flt に持ち、画面を開き直すと最初に戻る
+function _yyFltGet() {
+  const M = window._yyM;
+  if (!M.flt) {
+    let dl = '';
+    // 練習用は過去の売上が全部出るので、最初は今の締めの月だけ（10日までは前の月）。本番は出し忘れに気づけるよう全部
+    if (M.prac && !M.keys && M.mtId == null) {
+      const d = new Date(); if (d.getDate() <= 10) d.setMonth(d.getMonth() - 1, 1);
+      const ym = _baYmd(d).slice(0, 7);
+      if ((M.rows || []).some(r => (r.it.dl || '').startsWith(ym))) dl = ym;
+    }
+    M.flt = { dl, q: '', fix: false, sel: false };
+  }
+  return M.flt;
+}
+function _yyFltNorm(v) { return String(v || '').normalize('NFKC').toLowerCase().replace(/\s/g, '').replace(/[\u3041-\u3096]/g, ch => String.fromCharCode(ch.charCodeAt(0) + 0x60)); }
+function _yyFltBar(list) {
+  const M = window._yyM;
+  if (M.keys || M.mtId != null) return '';
+  const esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  const f = _yyFltGet();
+  const cnt = p => list.filter(r => (r.it.dl || '').startsWith(p)).length;
+  const yms = [...new Set(list.map(r => (r.it.dl || '').slice(0, 7)).filter(Boolean))].sort().reverse();
+  if (f.dl && !cnt(f.dl)) f.dl = '';
+  const op = (v, label) => `<option value="${v}" ${f.dl === v ? 'selected' : ''}>${label}</option>`;
+  const opts = op('', `すべての締め（${list.length}件）`) + yms.map(ym => {
+    const ds = [...new Set(list.map(r => r.it.dl || '').filter(d => d.startsWith(ym)))].sort();
+    return op(ym, `${ym.slice(0, 4)}年${parseInt(ym.slice(5))}月の締め 全部（${cnt(ym)}件）`) + ds.map(d => op(d, `　${_baMd(d)}締め（${cnt(d)}件）`)).join('');
+  }).join('');
+  return `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:6px;font-size:12px;">
+    <select onchange="_yyFltSet('dl', this.value)" style="width:auto;padding:6px 8px;font-size:12px;">${opts}</select>
+    <input type="text" id="yyFltQ" value="${esc(f.q)}" placeholder="🔍 取引先・物件名で探す" autocomplete="off" oninput="_yyFltSet('q', this.value)" style="flex:1;min-width:160px;padding:6px 8px;font-size:12px;">
+    <label style="display:flex;align-items:center;gap:4px;cursor:pointer;margin:0;"><input type="checkbox" ${f.fix ? 'checked' : ''} onchange="_yyFltSet('fix', this.checked)" style="width:15px;height:15px;"> 直すものだけ</label>
+    <label style="display:flex;align-items:center;gap:4px;cursor:pointer;margin:0;"><input type="checkbox" ${f.sel ? 'checked' : ''} onchange="_yyFltSet('sel', this.checked)" style="width:15px;height:15px;"> 選んだものだけ</label>
+    <span id="yyFltCnt" style="color:var(--text-muted);width:100%;"></span>
+  </div>`;
+}
+function _yyFltSet(k, v) { _yyFltGet()[k] = v; _yyFltApply(); const e = document.getElementById('yyListBox'); if (e) e.scrollTop = 0; }
+function _yyFltHit(r) {
+  const M = window._yyM, f = M.flt;
+  if (!f || M.keys || M.mtId != null) return true;
+  if (f.dl && !(r.it.dl || '').startsWith(f.dl)) return false;
+  if (f.q && !_yyFltNorm(`${r.it.torihiki} ${r.it.bukken}`).includes(_yyFltNorm(f.q))) return false;
+  if (f.fix && !r.errs.length && !r.near) return false;
+  if (f.sel && !M.sel.has(r.it.key)) return false;
+  return true;
+}
+function _yyFltApply() {
+  const M = window._yyM; if (!M) return;
+  const rows = M.rows || [];
+  let n = 0;
+  document.querySelectorAll('#yyListBox .yy-row').forEach(el => {
+    const r = rows[Number(el.dataset.i)], ok = !!r && _yyFltHit(r);
+    el.style.display = ok ? 'flex' : 'none'; if (ok) n++;
+  });
+  const c = document.getElementById('yyFltCnt');
+  if (c) c.innerHTML = `${n}件を表示${rows.length > n ? `（ほかに${rows.length - n}件。締めを「すべて」にして、検索やチェックを外すと全部出ます）` : ''}`;
+  const b = document.getElementById('yyStopBox');
+  if (b) b.innerHTML = _yyStoppedBox(rows, (M.flt || {}).dl || '');
   _yySum();
 }
 // ── CSV画面から工事に見積りを紐づける（工事の記録すべてに mtLink を保存）
@@ -16951,15 +17016,18 @@ function _yyStopped(rows) {
   const today = _baYmd(new Date());
   return (rows || []).filter(r => r.errs.length && !r.out && !r.cov && r.it.done && r.it.done <= today);
 }
-function _yyStoppedBox(rows) {
+function _yyStoppedBox(rows, dl) {
   const esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-  const st = _yyStopped(rows);
-  if (!st.length) return '<div style="font-size:12px;color:#2e7d32;font-weight:700;margin-bottom:6px;">✅ 止まっている工事はありません（0件）</div>';
+  // 【2026-12-27-03】締めを選んでいるときは、その締めの分だけ数える（ほかの締めの件数は小さく出す）
+  const all = _yyStopped(rows), st = dl ? all.filter(r => (r.it.dl || '').startsWith(dl)) : all;
+  const nm = dl ? (dl.length > 7 ? `${_baMd(dl)}締めで` : `${parseInt(dl.slice(5))}月の締めで`) : '';
+  const oth = all.length > st.length ? `　<span style="color:var(--text-muted);font-weight:400;">ほかの締めに${all.length - st.length}件</span>` : '';
+  if (!st.length) return `<div style="font-size:12px;color:#66bb6a;font-weight:700;margin-bottom:6px;">✅ ${nm}止まっている工事はありません（0件）${oth}</div>`;
   const by = new Map();
   st.forEach(r => { const k = r.it.dl || ''; if (!by.has(k)) by.set(k, []); by.get(k).push(r); });
   const sum = a => formatMoney(a.reduce((s, r) => s + (r.it.amount || 0), 0));
   return `<div style="border:2px solid #e53935;border-radius:8px;padding:8px 10px;margin-bottom:8px;font-size:12px;line-height:1.7;max-height:16vh;overflow-y:auto;">
-    <div style="font-size:14px;font-weight:900;color:#e53935;">⛔ 弥生に出せない工事 ${st.length}件・${sum(st)}</div>
+    <div style="font-size:14px;font-weight:900;color:#e53935;">⛔ ${nm}弥生に出せない工事 ${st.length}件・${sum(st)}<span style="font-size:11px;">${oth}</span></div>
     ${[...by.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([k, a]) => `<div><b>${k ? esc(k.slice(0, 4)) + '年' + _baMd(k) + '締め' : '締め未設定'}</b>　${a.length}件・${sum(a)}　<span style="color:var(--text-muted);">${a.map(r => esc(r.it.bukken)).join('・')}</span></div>`).join('')}
     <div style="color:var(--text-muted);">出す締めの分が0件になるまで、下の⛔を直してください。直さないと弥生に入りません</div>
   </div>`;
@@ -17016,13 +17084,14 @@ function _yyLinkApply(i) {
   _yyRender();
 }
 function _yySetTab(t) { window._yyM.tab = t; _yyRender(); }
-function _yySetPrac(v) { const M = window._yyM; M.prac = v; M.sel = null; _yyRender(); }
+function _yySetPrac(v) { const M = window._yyM; M.prac = v; M.sel = null; M.flt = null; _yyRender(); }
 function _yyToggle(i, on) { const M = window._yyM; const r = M.rows[i]; if (!r) return; on ? M.sel.add(r.it.key) : M.sel.delete(r.it.key); _yySum(); }
 function _yyChosen() { const M = window._yyM; return (M.rows || []).filter(r => !r.errs.length && M.sel.has(r.it.key)); }
 function _yySum() {
   const el = document.getElementById('yySum'); if (!el) return;
   const ch = _yyChosen();
-  el.innerHTML = `出力する：<b>${ch.length}件</b>　税抜 <b>${formatMoney(ch.reduce((s, r) => s + (r.it.amount || 0), 0))}</b>`;
+  const hid = ch.filter(r => !_yyFltHit(r)).length; // 絞り込みで見えていないのに選ばれているもの
+  el.innerHTML = `出力する：<b>${ch.length}件</b>　税抜 <b>${formatMoney(ch.reduce((s, r) => s + (r.it.amount || 0), 0))}</b>${hid ? `<br><span style="color:#ffb74d;font-weight:700;">⚠️ このうち${hid}件は、絞り込みで今は見えていません（［選んだものだけ］で確かめられます）</span>` : ''}`;
 }
 async function execYayoiCsv() {
   const M = window._yyM; if (!M) return;
