@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-27-06';
+const BUILD_VERSION = '2026-12-27-08';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -1953,7 +1953,7 @@ firebase.initializeApp({
   <!-- ===== 入金（弥生）ビュー（2026-12-15-03：段階② 読み込み・照合・人が直す・名義表。保存先 tatekata_nyukin/ARK） ===== -->
   <div id="seikyuViewNyukin" style="display:none;">
     <div class="card" style="border-left:4px solid #2e7d32;margin-bottom:12px;">
-      <div style="font-size:15px;font-weight:900;color:#2e7d32;margin-bottom:4px;">💰 入金（弥生）〈試作：CSVはまだ出せません〉</div>
+      <div style="font-size:15px;font-weight:900;color:#2e7d32;margin-bottom:4px;">💰 入金（弥生・ARK）</div>
       <div style="font-size:11px;color:var(--text-muted);line-height:1.6;">
         ARKの口座の明細（全銀 .dat／CSV）と、弥生の売掛残高一覧表（月ごとのファイル）を読み込むと、入金ごとに得意先と請求を当てて一覧にします。<br>
         読み込んだ明細・残高表と、人が決めた内容・名義表はサーバーに保存します（毎月、新しい月の分だけ読み込めば足ります）。合わない行は押して直してください。
@@ -17762,7 +17762,7 @@ const NY_MEIGI_DEFAULT = {
   '(カ)ヒラカタコウムテン': ['00000000101515'],
 };
 const NY_FEES = [0, 220, 330, 440, 495, 550, 605, 660, 715, 770, 880]; // 振込手数料として見たことのある額（＋近いもの）
-let _ny = { loaded: false, loading: null, mem: false, loadErr: '', bank: {}, bankFiles: [], zan: {}, zanFiles: [], dec: {}, meigi: {}, out: {}, seq: 0, filter: 'all', outYm: '', open: null, ed: null, rows: [] };
+let _ny = { loaded: false, loading: null, mem: false, loadErr: '', bank: {}, bankFiles: [], zan: {}, zanFiles: [], dec: {}, meigi: {}, out: {}, seq: 0, filter: 'all', outYm: '', ymAuto: true, open: null, ed: null, rows: [] };
 
 function _nyNorm(x) { return String(x || '').normalize('NFKC').replace(/[ー－‐−]/g, '-').replace(/[\s　]/g, ''); }
 function _nyEsc(s) { return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
@@ -17849,6 +17849,7 @@ async function nyLoadBank(input) {
     } catch (e) { console.warn('[入金] 明細の読み込みエラー', e); alert(`⚠️ ${f.name} を読めませんでした`); }
   }
   if (!parsed.length) return;
+  _ny.ymAuto = true; // 【2026-12-27-07】読み込んだら新しい月を出す
   await _nySave(d => {
     parsed.forEach(({ f, isZengin, p }) => {
       let added = 0, dup = 0;
@@ -18196,9 +18197,35 @@ function _nyCsvRows(r, no) {
       name, ...Array(12).fill(''), name, '', '', '', '', ''];
   });
 }
-function nySetOutYm(v) { _ny.outYm = v; renderNyukin(); }
+function nySetOutYm(v) { _ny.outYm = v; _ny.ymAuto = false; renderNyukin(); }
+// 【2026-12-27-07】月の選択肢（新しい順・件数つき）。一覧の上とCSVの枠で共通
+function _nyYmOpts(rows) {
+  const n = {}; rows.forEach(r => { const y = r.b.date.slice(0, 7); n[y] = (n[y] || 0) + 1; });
+  return `<option value="">すべて（${rows.length}件）</option>` + Object.keys(n).sort().reverse().map(y => `<option value="${y}" ${_ny.outYm === y ? 'selected' : ''}>${y.slice(0, 4)}年${parseInt(y.slice(5), 10)}月（${n[y]}件）</option>`).join('');
+}
+// 選んだ月のほかに残っているもの：確認が要る入金・まだ弥生に出していない入金（本番で出す NY_FROM 以降だけ）
+function _nyOthers(rows) {
+  if (!_ny.outYm) return { todo: [], notOut: [] };
+  const o = rows.filter(r => !r.b.date.startsWith(_ny.outYm));
+  return { todo: o.filter(r => ['warn', 'ng', 'nozan'].includes(r.st)), notOut: o.filter(r => ['ok', 'man'].includes(r.st) && r.code && r.b.date >= NY_FROM && !_ny.out[r.b.gkey]) };
+}
+function nyShowOthers(kind) {
+  _ny.ymAuto = false;
+  if (kind === 'todo') { _ny.outYm = ''; _ny.filter = 'todo'; }
+  else { const l = _nyOthers(_ny.rows).notOut.map(r => r.b.date.slice(0, 7)).sort(); _ny.outYm = l[0] || ''; _ny.filter = 'all'; }
+  renderNyukin();
+}
 // 【2026-12-15-06】CSVに出す入金日の範囲（締めごとに、締め日までの入金を出すため）。空欄なら制限なし。保存はしない（画面の中だけ）
-function nySetOutRange(k, v) { _ny[k] = v || ''; renderNyukin(); }
+function nySetOutRange(k, v) {
+  _ny[k] = v || '';
+  // 【2026-12-27-07】範囲が選んだ月をはみ出すときは、月の絞り込みで抜けないように月を合わせる
+  const a = _ny.outFrom ? _ny.outFrom.slice(0, 7) : '', b = _ny.outTo ? _ny.outTo.slice(0, 7) : '';
+  if (_ny.outYm && ((a && a !== _ny.outYm) || (b && b !== _ny.outYm))) {
+    _ny.outYm = a && a === b ? a : ''; _ny.ymAuto = false;
+    showToast(`入金日の範囲に合わせて、入金の月を「${_ny.outYm ? parseInt(_ny.outYm.slice(5), 10) + '月' : 'すべて'}」にしました`);
+  }
+  renderNyukin();
+}
 function _nyInRange(r) { return (!_ny.outFrom || r.b.date >= _ny.outFrom) && (!_ny.outTo || r.b.date <= _ny.outTo); }
 function _nyOutTargets(rows, prac) {
   return rows.filter(r => ['ok', 'man'].includes(r.st) && r.code && (!_ny.outYm || r.b.date.startsWith(_ny.outYm)) && _nyInRange(r) && (prac || !_ny.out[r.b.gkey]));
@@ -18249,7 +18276,6 @@ async function nyUnmarkOut() {
   if (ok) renderNyukin();
 }
 function _nyOutBlock(rows) {
-  const yms = [...new Set(rows.map(r => r.b.date.slice(0, 7)))].sort();
   const t = _nyOutTargets(rows, false); const tp = _nyOutTargets(rows, true);
   const todo = rows.filter(r => ['warn', 'ng', 'nozan'].includes(r.st) && (!_ny.outYm || r.b.date.startsWith(_ny.outYm)) && _nyInRange(r)).length;
   const done = rows.filter(r => _ny.out[r.b.gkey] && (!_ny.outYm || r.b.date.startsWith(_ny.outYm)) && _nyInRange(r)).length;
@@ -18257,7 +18283,7 @@ function _nyOutBlock(rows) {
   return `<div class="card" style="margin-top:12px;border-left:4px solid #2e7d32;padding:10px 14px;">
     <div style="font-size:14px;font-weight:900;color:var(--accent2);margin-bottom:6px;">📤 弥生の入金伝票CSV（ARK）</div>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;">
-      入金の月：<select onchange="nySetOutYm(this.value)" style="padding:4px;width:auto;"><option value="">すべて</option>${yms.map(y => `<option value="${y}" ${_ny.outYm === y ? 'selected' : ''}>${y}</option>`).join('')}</select>
+      入金の月：<select onchange="nySetOutYm(this.value)" style="padding:4px;width:auto;">${_nyYmOpts(rows)}</select>
       入金日：${dIn('outFrom')}〜${dIn('outTo')}${(_ny.outFrom || _ny.outTo) ? ` <button class="btn btn-secondary btn-sm" onclick="_ny.outFrom='';_ny.outTo='';renderNyukin()">範囲を消す</button>` : ''}
     </div>
     <div style="font-size:12px;margin-top:6px;">
@@ -18283,7 +18309,7 @@ function renderNyukin() {
     return;
   }
   fe.innerHTML = `${_ny.mem ? '<div style="color:#f57c00;">⚠️ サーバーにつながっていないので、保存しません（この画面の中だけ）</div>' : ''}
-    <div>🏦 明細：${_ny.bankFiles.length ? _ny.bankFiles.map(_nyEsc).join('<br>　　　') : '<span style="color:var(--text-muted);">まだありません</span>'}</div>
+    <div>🏦 明細：${_ny.bankFiles.length ? _ny.bankFiles.slice(-2).map(_nyEsc).join('<br>　　　') + (_ny.bankFiles.length > 2 ? `<details style="margin-left:3em;"><summary style="cursor:pointer;color:var(--text-muted);">前に読み込んだファイル（${_ny.bankFiles.length - 2}件）</summary>${_ny.bankFiles.slice(0, -2).map(_nyEsc).join('<br>')}</details>` : '') : '<span style="color:var(--text-muted);">まだありません</span>'}</div>
     <div style="margin-top:4px;">📒 残高表：${_ny.zanFiles.length ? _ny.zanFiles.map(z => `${z.ym}（${_nyEsc(z.name)}・${z.n}件）`).join('、') : '<span style="color:var(--text-muted);">まだありません</span>'}</div>`;
   if (!Object.keys(_ny.bank).length) { body.innerHTML = ''; _ny.rows = []; return; }
   const { rows, cap } = _nyCompute(_ny.open);
@@ -18298,7 +18324,7 @@ function renderNyukin() {
     const S = r.inv.reduce((a, x) => a + x.amt, 0);
     const rest = r.inv.length ? S - (r.b.amount - r.other + r.kyo + r.fee) : null;
     const showMoney = ['ok', 'man', 'warn'].includes(r.st);
-    const cust = r.code ? `${_nyEsc(_nyNameOf(r.code))}<br><span style="font-size:10px;color:var(--text-muted);">${r.code}</span>`
+    const cust = r.code ? `${_nyEsc(_nyNameOf(r.code))}　<span style="font-size:10px;color:var(--text-muted);">${r.code}</span>`
       : (r.codes && r.codes.length > 1 ? `<span style="color:#f57c00;">${r.codes.map(c => _nyEsc(_nyNameOf(c))).join('／')}</span>` : '<span style="color:var(--text-muted);">？</span>');
     const inv = r.inv.length ? r.inv.map(x => `${_nyYmLabel(x.ym)} ${_nyYen(x.amt)}`).join('<br>') : '—';
     const bg = _ny.open === r.b.gkey ? 'background:rgba(30,136,229,0.10);' : r.st === 'warn' ? 'background:rgba(245,124,0,0.08);' : r.st === 'ng' ? 'background:rgba(229,57,53,0.08);' : '';
@@ -18317,17 +18343,23 @@ function renderNyukin() {
     return html;
   };
   // 【2026-12-15-05】入金の月で絞る（下のCSVの月と同じ _ny.outYm）。タイルの件数も選んだ月の分
-  const inYm = r => !_ny.outYm || r.b.date.startsWith(_ny.outYm);
+  // 【2026-12-27-07】最初は一番新しい入金の月だけ（人が月を選んだら、その月のまま。明細を読み込んだら新しい月に戻る）
   const yms = [...new Set(rows.map(r => r.b.date.slice(0, 7)))].sort();
+  if (_ny.ymAuto || (_ny.outYm && !yms.includes(_ny.outYm))) _ny.outYm = yms[yms.length - 1] || '';
+  const inYm = r => !_ny.outYm || r.b.date.startsWith(_ny.outYm);
+  const oth = _nyOthers(rows);
   const mrows = rows.filter(inYm);
   const show = rows.map((r, i) => [r, i]).filter(([r]) => inYm(r) && (_ny.filter === 'all' || _ny.open === r.b.gkey || (_ny.filter === 'todo' && ['warn', 'ng', 'nozan'].includes(r.st))));
   const cnt = (...ks) => mrows.filter(r => ks.includes(r.st)).length;
   const sum = mrows.filter(r => r.st !== 'out').reduce((a, r) => a + r.b.amount, 0);
   body.innerHTML = `
     <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;font-size:13px;">
-      入金の月：<select onchange="nySetOutYm(this.value)" style="padding:4px;width:auto;"><option value="">すべて</option>${yms.map(y => `<option value="${y}" ${_ny.outYm === y ? 'selected' : ''}>${y}</option>`).join('')}</select>
+      入金の月：<select onchange="nySetOutYm(this.value)" style="padding:4px;width:auto;">${_nyYmOpts(rows)}</select>
       <span style="font-size:11px;color:var(--text-muted);">一覧・件数・下のCSVがこの月に絞られます</span>
     </div>
+    ${oth.todo.length || oth.notOut.length ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;border:2px solid #f57c00;border-radius:8px;padding:7px 10px;margin-bottom:10px;font-size:13px;font-weight:700;color:#f57c00;">⚠️ ほかの月に残っています：
+      ${oth.todo.length ? `確認が要る入金 ${oth.todo.length}件 <button class="btn btn-secondary btn-sm" onclick="nyShowOthers('todo')">見る</button>` : ''}
+      ${oth.notOut.length ? `まだ弥生に出していない入金 ${oth.notOut.length}件 <button class="btn btn-secondary btn-sm" onclick="nyShowOthers('out')">見る</button>` : ''}</div>` : ''}
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
       ${tile('振込入金（合計 ' + _nyYen(sum) + '円）', mrows.length - cnt('out'), 'var(--text)')}${tile('決まった', cnt('ok', 'man'), '#2e7d32', cnt('man') ? `うち人が決めた ${cnt('man')}件` : '')}${tile('確認して', cnt('warn'), '#f57c00')}${tile('名義が無い', cnt('ng'), '#e53935')}${cnt('nozan') ? tile('残高表が無い', cnt('nozan'), '#757575') : ''}${cnt('none') ? tile('売掛以外', cnt('none'), '#757575') : ''}
     </div>
