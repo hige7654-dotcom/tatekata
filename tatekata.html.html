@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-25-01';
+const BUILD_VERSION = '2026-12-27-01';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -25567,26 +25567,36 @@ function showMitsumoriPickForAmount(prefix, target) {
       return aHit - bHit;
     });
   }
-  list = list.slice(0, 15);
-
-  if (list.length === 0) {
-    box.innerHTML = `<div style="padding:12px;font-size:12px;color:var(--text-muted);">
+  // 【2026-12-27-01】取引先が入っていれば全件（15件までの制限をやめた）。取引先が空なら新しい15件。上の検索欄で物件名から探せる
+  const norm = v => String(v || '').normalize('NFKC').toLowerCase().replace(/\s/g, '').replace(/[\u3041-\u3096]/g, ch => String.fromCharCode(ch.charCodeAt(0) + 0x60));
+  const all = list;
+  const rowsHtml = q => {
+    const nq = norm(q);
+    const list = nq ? all.filter(m => norm(m.bukken).includes(nq)) : (torihikiVal ? all : all.slice(0, 15));
+    if (list.length === 0) {
+      return `<div style="padding:12px;font-size:12px;color:var(--text-muted);">
       該当する見積りが見つかりません${torihikiVal ? '（取引先名で絞り込み中）' : ''}
     </div>`;
-  } else {
-    box.innerHTML = list.map(m => {
+    }
+    return list.map(m => {
       const subtotal = m.subtotal || 0;
       return `<div style="padding:8px 12px;cursor:pointer;border-bottom:1px solid var(--border);font-size:12px;transition:background 0.15s;"
         onmouseover="this.style.background='var(--surface2)'" onmouseout="this.style.background=''"
         onmousedown="applyMitsumoriAmount('${prefix}', ${subtotal}, ${m.id}${isExtra ? ", 'extra'" : ''})">
         <div style="font-weight:700;">${m.bukken || '物件名未定'}<span style="font-size:10px;color:var(--text-muted);margin-left:6px;">${m.torihiki||''}</span></div>
         <div style="display:flex;justify-content:space-between;margin-top:2px;">
-          <span style="color:var(--text-muted);">${m.date||''}</span>
+          <span style="color:var(--text-muted);">${m.date||''}　${(MT_STATUS[m.status || 'draft'] || MT_STATUS.draft).label}</span>
           <span style="font-weight:700;color:var(--accent);">¥${subtotal.toLocaleString()}（税抜小計）</span>
         </div>
       </div>`;
     }).join('');
-  }
+  };
+  box.innerHTML = `<div style="position:sticky;top:0;z-index:1;padding:8px;background:var(--surface);border-bottom:1px solid var(--border);">
+      <input type="text" class="mt-pick-q" placeholder="🔍 物件名で探す（${all.length}件）" autocomplete="off" style="width:100%;box-sizing:border-box;padding:6px 8px;font-size:12px;">
+    </div><div class="mt-pick-list">${rowsHtml('')}</div>`;
+  box.querySelector('.mt-pick-q').addEventListener('input', e => { box.querySelector('.mt-pick-list').innerHTML = rowsHtml(e.target.value); box.scrollTop = 0; });
+  box.scrollTop = 0;
+  box.style.background = 'var(--surface)'; // 背景が透けて下の文字と重なっていた
   box.style.display = 'block';
 
   // 【修正】position:fixedにしたため、ボタンの実際の画面上の位置から表示位置を計算する。
