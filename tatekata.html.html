@@ -12,7 +12,7 @@
 // ★重要：更新をデプロイして反映を確認したら、必ずこの値を変更してください（日付や連番など何でもOK）。
 // 開いている全員の画面が、この値の変化を数分おきに自動検知して、勝手に再読み込みしてくれます。
 // （「リロードしてください」と一人ずつ声をかけなくても、自動で最新版に切り替わる仕組みです）
-const BUILD_VERSION = '2026-12-27-08';
+const BUILD_VERSION = '2026-12-28-03';
 
 firebase.initializeApp({
   apiKey: "AIzaSyD_yVJymE0OR8LjEAYwt0-5XBuNOQ4K3-s",
@@ -829,7 +829,7 @@ firebase.initializeApp({
   <div class="tab" onclick="switchTab('master')">⚙️ 物件登録</div>
   <div class="tab" onclick="switchTab('torihiki')">🏢 取引先管理</div>
   <div class="tab" onclick="switchTab('kyouryoku')">🤝 協力店管理</div>
-  <div class="tab" onclick="switchTab('backup')">💾 バックアップ</div>
+  <div class="tab" id="tab_backup" onclick="switchTab('backup')">🚪 ログアウト</div>
   <div class="tab" onclick="switchTab('mitsumori')">📝 見積り</div>
   <div class="tab" id="tab_accounts" onclick="switchTab('accounts')" style="display:none;">🔐 アカウント管理</div>
   <div class="tab" style="margin-left:auto;background:rgba(245,166,35,0.15);color:#f5a623;border:1px solid rgba(245,166,35,0.4);" onclick="openManual()">📖 使い方</div>
@@ -2720,10 +2720,11 @@ firebase.initializeApp({
 </div>
 
 <!-- ===== バックアップページ ===== -->
-<div id="page-backup" class="page">
+<style>#page-backup.bk-off > *:not(#bkLoginCard){display:none !important;}</style>
+<div id="page-backup" class="page bk-off">
   <div class="section-title">💾 データバックアップ・復元</div>
 
-  <div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+  <div id="bkLoginCard" class="card" style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
     <div style="font-size:12px;color:var(--text-muted);">ログイン中：<span id="login-user-email" style="color:var(--accent2);font-weight:700;"></span></div>
     <button class="btn btn-secondary btn-sm" onclick="doLogout()">🚪 ログアウト</button>
   </div>
@@ -5189,6 +5190,18 @@ function doLogin() {
     });
 }
 
+// 【2026-12-28-01】バックアップ・復元はきむらさんのアカウントだけが使う。ほかの人の画面は「🚪 ログアウト」のタブにして、ログイン中の表示とログアウトだけを出す
+const BACKUP_USERS = ['tww-tatekata8@technowoodworks.com'];
+function _canBackup() {
+  try { const u = firebase.auth().currentUser; return !!u && BACKUP_USERS.includes((u.email || '').toLowerCase()); } catch (e) { return false; }
+}
+function _applyBackupView() {
+  const ok = _canBackup();
+  const tab = document.getElementById('tab_backup');
+  if (tab) tab.textContent = ok ? '💾 バックアップ' : '🚪 ログアウト';
+  const page = document.getElementById('page-backup');
+  if (page) page.classList.toggle('bk-off', !ok);
+}
 function doLogout() {
   firebase.auth().signOut().then(() => {
     location.reload();
@@ -5238,6 +5251,7 @@ function _initFirebase() {
       if (loginScreen) loginScreen.style.display = 'none';
       const emailEl = document.getElementById('login-user-email');
       if (emailEl) emailEl.textContent = user.email || '';
+      _applyBackupView(); // 【2026-12-28-01】
       if (!_appStarted) {
         _appStarted = true;
         _startApp();
@@ -6990,6 +7004,7 @@ function updateSalesPreview() {
       prev.textContent = n > 0 ? formatMoney(n) : '';
     }
   });
+  _emsRenderNote(); // 【2026-12-28-03】契約金額を直したときも、月別売上との差を出し直す
 }
 
 // ===== タブ切替 =====
@@ -9634,6 +9649,12 @@ function addBukken() {
       ...(!_mtLinkEmpty(_mtLinkGet('m')) ? { mtLink: _mtLinkNorm(_mtLinkGet('m')) } : (_joinRef && !_mtLinkEmpty(_joinRef.mtLink) ? { mtLink: _mtLinkNorm(_joinRef.mtLink) } : {}))
     });
   });
+  // 【2026-12-28-03】与信を超えるときは知らせる（仮予約は与信に数えないので出さない）。やめたら今足した分を消す
+  if (!_masterIsYoyaku && !_yoshinConfirmNew(torihiki, allEntries.length)) {
+    bukkenData.splice(bukkenData.length - allEntries.length, allEntries.length);
+    _invalidateUkeModeCache();
+    return;
+  }
   let _joinNote = '';
   if (_joinRef) {
     // 【2026-12-16-01】登録で入れた担当は、工事のほかの日にも入れる（工事全体で1人のリーダー・窓口などにそろえる）
@@ -13523,7 +13544,7 @@ function openMonthSalesModal(torihiki, bukken) {
 
   document.getElementById('monthSalesModalTitle').textContent = `📅 ${torihiki} ${bukken} - 月別売上`;
   document.getElementById('monthSalesModalContent').innerHTML = `
-    <div style="display:flex;flex-direction:column;gap:8px;">
+    <div id="ms_modal_list" style="display:flex;flex-direction:column;gap:8px;">
       ${months.map(ym => {
         const [y, m] = ym.split('-');
         const val = salesMap[ym] !== undefined ? salesMap[ym] : '';
@@ -13543,6 +13564,7 @@ function openMonthSalesModal(torihiki, bukken) {
     </button>
   `;
   document.getElementById('monthSalesModal').classList.add('open');
+  _msModalRenderNote(); // 【2026-12-28-03】
 }
 
 function previewMonthSales(ym, value) {
@@ -13550,9 +13572,11 @@ function previewMonthSales(ym, value) {
   if (!el) return;
   const v = parseInt(value);
   el.textContent = (!value || isNaN(v)) ? '― 未入力' : '¥' + v.toLocaleString('ja-JP');
+  _msModalRenderNote(); // 【2026-12-28-03】
 }
 
 function saveMonthSalesAll(key) {
+  if (!_msConfirm(_msModalDiff(key))) return; // 【2026-12-28-03】
   if (!monthSalesData[key]) monthSalesData[key] = {};
   // その物件の月一覧を再取得
   // keyを|で単純分割せず、bukkenDataから直接この物件の月一覧を取得する
@@ -13588,6 +13612,67 @@ function saveMonthSalesAll(key) {
     if (uriageTab === 'month') renderUriageMonth(); else renderUriage();
   }
   showToast('✅ 月別売上を保存しました');
+}
+
+// 【2026-12-28-03】月別売上の合計と契約金額の差（月またぎの工事は月別売上の金額だけが売上になるため、契約金額だけ直して月別売上を直し忘れると売上が古いままになる）
+// 比べない工事：1日ごとに合算する取引先、「その他」だけの工事、日によって契約金額が違う工事、仮予約、契約金額0円
+// 追加売上は別に数えるので、合計が「契約金額」「契約金額＋追加売上」のどちらかと同じなら合っているとみなす
+function _msDiff(key, contract, extra, vals) {
+  const recs = bukkenData.filter(b => `${b.torihiki}|${b.bukken}` === key && b.kotei !== 'other');
+  if (!recs.length || !(contract > 0) || recs.some(b => b.yoyaku) || _isSumModeFor(recs[0].torihiki, recs[0].bukken)) return null;
+  if (new Set(recs.map(b => parseInt(b.mitumori) || 0)).size > 1) return null;
+  const all = { ...(monthSalesData[key] || {}), ...vals }; // 画面に出ていない月の金額も足す
+  const nums = Object.values(all).map(v => parseInt(v)).filter(v => !isNaN(v));
+  const sum = nums.reduce((a, v) => a + v, 0);
+  const empty = nums.length === 0;
+  const deki = !!(billingExtData.dekidakaFlag || {})[key.replace('|', '|||')]; // 出来高は毎月足していくので、保存のときは止めない
+  return { contract, sum, empty, deki, diff: sum - contract, ok: !empty && (sum === contract || (extra > 0 && sum === contract + extra)),
+    blank: Object.values(vals).some(v => isNaN(parseInt(v))), months: Object.keys(vals).length };
+}
+function _msNoteText(d) {
+  if (d.ok) return `✅ 合計 ${formatMoney(d.sum)}（契約金額と合っています）`;
+  if (d.empty) return `⚠️ まだ入っていません。このままだと、どの月にも ${formatMoney(d.contract)} が入り、売上が${d.months}倍に見えます`;
+  return `⚠️ 合計 ${formatMoney(d.sum)}。契約金額 ${formatMoney(d.contract)} より ${formatMoney(Math.abs(d.diff))} ${d.diff < 0 ? '足りません' : '多いです'}` + (d.blank ? '（空欄の月は0円になります）' : '');
+}
+function _msRenderNote(listId, noteId, d) {
+  const list = document.getElementById(listId);
+  if (!list) return;
+  let el = document.getElementById(noteId);
+  if (!d) { if (el) el.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = noteId; list.insertAdjacentElement('afterend', el); }
+  el.style.cssText = `margin-top:8px;font-size:12px;font-weight:700;line-height:1.6;color:${d.ok ? 'var(--green)' : 'var(--red)'};`;
+  el.textContent = _msNoteText(d);
+}
+// 保存の前の確認。false＝戻って直す
+function _msConfirm(d) {
+  if (!d || d.ok || d.deki) return true;
+  return confirm(d.empty
+    ? `月別売上が入っていません。\n\nこの工事は月をまたいでいます。このままだと、どの月にも ${formatMoney(d.contract)} が入り、売上が${d.months}倍に見えます。\n\nこのまま保存しますか？\n\n［OK］＝このまま保存\n［キャンセル］＝戻って月別売上を入れる`
+    : `月別売上の合計が、契約金額と違います。\n\n　契約金額　　　：${formatMoney(d.contract)}\n　月別売上の合計：${formatMoney(d.sum)}\n　差　　　　　　：${formatMoney(Math.abs(d.diff))} ${d.diff < 0 ? '足りません' : '多いです'}\n\n売上には、月別売上の金額が使われます。\nこのまま保存しますか？\n\n［OK］＝このまま保存\n［キャンセル］＝戻って直す`);
+}
+// 編集画面
+function _emsDiff() {
+  const wrap = document.getElementById('e_month_sales_wrap');
+  const inputs = [...document.querySelectorAll('#e_month_sales_list input[id^="ems_"]:not([id^="ems_preview_"])')];
+  if (!wrap || wrap.style.display === 'none' || !inputs.length) return null;
+  const vals = {};
+  inputs.forEach(i => { vals[i.id.replace('ems_', '')] = i.value; });
+  const n = id => parseInt((document.getElementById(id) || {}).value) || 0;
+  return _msDiff(inputs[0].getAttribute('data-bukken'), n('e_mitumori'), n('e_mitumori_extra'), vals);
+}
+function _emsRenderNote() { _msRenderNote('e_month_sales_list', 'ems_note', _emsDiff()); }
+// 月別売上だけの画面（［📅 月別売上］）
+function _msModalDiff(key) {
+  const inputs = [...document.querySelectorAll('#monthSalesModalContent input[id^="ms_"]')].filter(i => i.getAttribute('data-key') === key);
+  if (inputs.length < 2) return null;
+  const rec = bukkenData.find(b => `${b.torihiki}|${b.bukken}` === key && b.kotei !== 'other') || {};
+  const vals = {};
+  inputs.forEach(i => { vals[i.id.replace('ms_', '')] = i.value; });
+  return _msDiff(key, parseInt(rec.mitumori) || 0, parseInt(rec.mitumori_extra) || 0, vals);
+}
+function _msModalRenderNote() {
+  const i = document.querySelector('#monthSalesModalContent input[id^="ms_"]');
+  if (i) _msRenderNote('ms_modal_list', 'ms_modal_note', _msModalDiff(i.getAttribute('data-key')));
 }
 
 function closeMonthSalesModal() {
@@ -16279,7 +16364,7 @@ function toggleDekidakaMonth(sKey, ym, kind, fromModal) {
 function baBulkDone(cardIdx) {
   const card = (window._baCardRegistry || [])[cardIdx];
   if (!card || !card.items.length) return;
-  const KL = { uriage: '売上依頼済', seikyu: '請求済', zseikyu: '請求済（経理へ請求依頼済）', nyukin: '入金確認済' };
+  const KL = { uriage: '売上依頼済', seikyu: '請求済', zseikyu: '請求済', nyukin: '入金確認済' };
   const total = card.items.reduce((s, it) => s + (it.amount || 0), 0);
   const list = card.items.map(it => `・${it.bukken}${it.dekiYm ? `（${parseInt(it.dekiYm.slice(5))}月出来高）` : ''}　${formatMoney(it.amount)}`).join('\n');
   const zure = card.kind === 'seikyu' || card.kind === 'zseikyu' ? _senyoText(card.items.map(it => ({ ...it, tr: it.tr || card.tr }))) + _mtZureText(card.items.map(it => ({ ...it, tr: it.tr || card.tr }))) : ''; // 【2026-12-27-02】
@@ -16288,7 +16373,7 @@ function baBulkDone(cardIdx) {
 }
 // カードの物件を「済」にする（［まとめて済にする］から）
 function _baApplyDone(card, items) {
-  const KL = { uriage: '売上依頼済', seikyu: '請求済', zseikyu: '請求済（経理へ請求依頼済）', nyukin: '入金確認済' };
+  const KL = { uriage: '売上依頼済', seikyu: '請求済', zseikyu: '請求済', nyukin: '入金確認済' };
   const today = _baYmd(new Date());
   let chS = false, chU = false, chB = false, chC = false;
   items.forEach(it => {
@@ -16434,7 +16519,7 @@ function _mtAfterSaveCheck(prev, rec) {
         && curM + curE === (j.amount || 0) && newM > 0 && newM + newE === want;
       const head = `見積りの金額が変わりました。カレンダーの金額と違います。\n\n${j.torihiki}｜${j.bukken}\n　見積り　　：${formatMoney(want)}\n　カレンダー：${formatMoney(j.amount || 0)}\n`;
       const sei = j.seikyuDone ? '\n⚠️ この工事はもう「請求済」です。請求の依頼を出した金額も確かめてください。\n' : '';
-      if (!simple) { alert(`${head}${sei}\n月またぎなどのため、自動では直せません。物件の編集画面で金額を直してください。`); return; }
+      if (!simple) { alert(`${head}${sei}\n月またぎなどのため、自動では直せません。物件の編集画面で金額を直してください。\n月をまたぐ工事は、「契約金額」と「📅 月別売上」の両方を直します。`); return; }
       if (!confirm(`${head}${sei}\nカレンダーも ${formatMoney(want)} に直しますか？\n\n［OK］＝カレンダーも直す\n［キャンセル］＝カレンダーはそのまま`)) return;
       recs.forEach(b => {
         if (inExtra) b.mitumori_extra = String(newE); else b.mitumori = String(newM);
@@ -17494,7 +17579,7 @@ function _beStatusModalSection(groupKey) {
   if (tr && tr.zenkin) {
     const ny = billingExtData.nyukin[groupKey];
     html += `<div style="border:2px solid ${ny ? '#2e7d32' : '#ffc107'};border-radius:10px;padding:10px 12px;margin-bottom:10px;display:flex;align-items:center;gap:10px;">
-      <div style="flex:1;font-size:12px;"><b style="color:#ffc107;">💰 前金の取引先</b><br><span style="color:var(--text-muted);">施工前に経理へ請求依頼 → 経理に入金を確認したら押してください</span></div>
+      <div style="flex:1;font-size:12px;"><b style="color:#ffc107;">💰 前金の取引先</b><br><span style="color:var(--text-muted);">施工前に請求 → 入金を確認したら押してください</span></div>
       <button class="btn ${ny ? 'btn-secondary' : 'btn-primary'}" style="white-space:nowrap;" onclick="toggleNyukin('${escKey}', true)">${ny ? `✓ 入金確認済（${_baMd(ny.date)}）` : '入金確認済にする'}</button>
     </div>`;
     if (_trHankin(tr)) html += `<div style="border:2px solid ${ny && ny.zankin ? '#2e7d32' : '#ffc107'};border-radius:10px;padding:10px 12px;margin-bottom:10px;display:flex;align-items:center;gap:10px;">
@@ -17564,7 +17649,7 @@ function renderBillingAlert() {
   const KIND = {
     seikyu:  { label: '📨 請求依頼', color: '#1976d2' },
     uriage:  { label: '📤 売上依頼', color: '#2e7d32' },
-    zseikyu: { label: '💰 前金：経理へ請求依頼', color: '#b8860b' },
+    zseikyu: { label: '💰 前金：工事の前に請求', color: '#b8860b' },
     nyukin:  { label: '💰 前金：入金確認', color: '#b8860b' },
     zankin:  { label: '💰 残金の請求（弥生で締める）', color: '#b8860b' },
   };
@@ -17616,7 +17701,7 @@ function renderBillingAlert() {
     window._baCardRegistry.push({ kind: b.kind, torihiki: b.torihiki, kaisha: b.kaisha, deadline: b.deadline, tr: b.tr,
       items: pendingJobs.map(j => ({ sKey: j.sKey, bukken: j.bukken, amount: j.amount, dekiYm: j.dekiYm || null, chouseiId: j.chouseiId != null ? j.chouseiId : null,
         torihiki: j.torihiki, start: j.start, done: j.done })) });
-    const BULK_LABEL = { uriage: 'この区切りの売上依頼をまとめて済にする', seikyu: 'この締め期間をまとめて請求済にする', zseikyu: '請求済（経理へ依頼済）にする', nyukin: '入金確認済にする' };
+    const BULK_LABEL = { uriage: 'この区切りの売上依頼をまとめて済にする', seikyu: 'この締め期間をまとめて請求済にする', zseikyu: '請求済にする', nyukin: '入金確認済にする' };
     // 未処理が2件以上、または1件でも行のボタンが［状態］（画面を開く）しかない場合に表示
     // 【2026-12-12-01】楽楽明細の請求書機能を削除したため、ARKの請求カードも［まとめて請求済にする］に戻した（TWWと同じ）
     // 【2026-12-12-03】弥生の会社（ARK）の請求カードに［📤 弥生CSV］（このカードの未請求分から弥生用CSVを出す）
@@ -17715,14 +17800,14 @@ function renderBillingAlert() {
     <div style="margin-top:8px;padding:8px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface2);font-size:12px;line-height:1.7;color:var(--text);">
       <b>使い方</b>　<b>請求・売上依頼</b>：カード単位（取引先・会社・期間ごと）で請求・売上依頼 → カード下の［まとめて済にする］（1件ずつなら各物件の［状態］）。取り消しは各物件の［状態］から。<br>
       <b>ARKの弥生用CSV</b>：締め日が来たら、カードの［📤 弥生CSV］か下の「まだ出していない売上の一覧」から出して、ARKの弥生販売に取り込む（出したものは📤伝票番号が付き、もう一度は出ません）。<br>
-      <span style="color:var(--text-muted);">💰前金：施工開始の10日前から「経理へ請求依頼」「入金確認」を表示（入金確認はカードの［入金確認済にする］で記録）。半金前金は、完工後の締め日に「残金の請求（弥生で締める）」も表示。📊出来高：物件の［状態］で「出来高の物件として管理する」にすると、毎月その月の出来高分を売上依頼・請求のカードに表示します。請求書・売上は会社（TWW／ARK）ごとに分けて表示しています。</span>
+      <span style="color:var(--text-muted);">💰前金：施工開始の10日前から「工事の前に請求」「入金確認」を表示（入金確認はカードの［入金確認済にする］で記録）。半金前金は、完工後の締め日に「残金の請求（弥生で締める）」も表示。📊出来高：物件の［状態］で「出来高の物件として管理する」にすると、毎月その月の出来高分を売上依頼・請求のカードに表示します。請求書・売上は会社（TWW／ARK）ごとに分けて表示しています。</span>
     </div>
     ${_senyoAlertBlock()}
     ${_yyAlertBlock()}
     ${section('⚠️ 漏れ（期限を過ぎて未処理）', '#e53935', r.overdue, '#e53935', '期限を過ぎた未処理はありません')}
     ${section('🔔 今日やること', '#f57c00', r.todo, '#f57c00', '今日やることはありません')}
     ${section('⏳ 近日（7日以内に期限・完工待ちの工事あり）', 'var(--accent2)', r.soon, 'var(--border)', '7日以内に期限が来るものはありません')}
-    ${simpleList('💰 前金の物件の進捗', '「請求済（経理へ請求依頼）」「入金確認済」「売上済」の3つ（半金前金は「残金の請求済」も）がそろうと、この一覧から消えます。', r.separate.zenkin, true)}
+    ${simpleList('💰 前金の物件の進捗', '「請求済」「入金確認済」「売上済」の3つ（半金前金は「残金の請求済」も）がそろうと、この一覧から消えます。', r.separate.zenkin, true)}
     ${simpleList('❓ 締め日が未設定の取引先の物件', '取引先管理で締め日を設定すると、上のアラートに表示されるようになります（未処理のみ表示）。', r.separate.noClose, false)}
   `;
 }
@@ -20145,6 +20230,7 @@ function openEditModal(idx, singleDayMode) {
         const prev = document.getElementById(`ems_preview_${ym}`);
         const v = parseInt(this.value);
         if (prev) prev.textContent = (!this.value || isNaN(v)) ? '― 未入力' : '¥'+v.toLocaleString('ja-JP');
+        _emsRenderNote(); // 【2026-12-28-03】
       });
     });
     monthSalesWrap.style.display = 'block';
@@ -20152,6 +20238,7 @@ function openEditModal(idx, singleDayMode) {
     monthSalesList.innerHTML = ''; // 【バグ修正】前の物件のems_入力欄が残らないようクリア
     monthSalesWrap.style.display = 'none';
   }
+  _emsRenderNote(); // 【2026-12-28-03】
   document.getElementById('e_no_count').checked = b.noCount === true;
   if (document.getElementById('e_uke_mode')) {
     document.getElementById('e_uke_mode').checked = _ukeModeKeys().has(`${b.torihiki}|${b.bukken}`);
@@ -20373,6 +20460,8 @@ function saveEditBukken() {
       return;
     }
   }
+
+  if (!_msConfirm(_emsDiff())) return; // 【2026-12-28-03】月別売上の合計が契約金額と違うとき
 
   const base = {
     ...bukkenData[idx],
@@ -21601,6 +21690,23 @@ function _yoshinComputeAll() {
   });
   return res;
 }
+// 【2026-12-28-03】新しい工事を足した後（まだ保存していない）に、与信を超えないか確かめる。bukkenData の最後の n 件＝今足した工事
+// 超えても登録はできる（知らせるだけ）。前から超えていて、この工事で増えないときは出さない。false＝登録をやめる
+function _yoshinConfirmNew(torihiki, n) {
+  try {
+    const t = _baTorihikiRec(torihiki);
+    if (!_yoshinTarget(t)) return true;
+    const calc = () => { _invalidateUkeModeCache(); return _yoshinComputeAll().get(t.id); };
+    const after = calc();
+    if (!after || after.error || after.remain >= 0) return true;
+    const added = bukkenData.splice(bukkenData.length - n, n);
+    let before;
+    try { before = calc(); } finally { bukkenData.push(...added); _invalidateUkeModeCache(); }
+    if (!before || after.used <= before.used) return true;
+    return confirm(`⚠️ この工事を入れると、与信を ${formatMoney(-after.remain)} 超えます。\n\n${t.name}\n　与信額（TWW・ARK共用）：${formatMoney(after.limit)}\n　今の使用額　　　　　　：${formatMoney(before.used)}\n　この工事を入れた後　　：${formatMoney(after.used)}（税込・最も多い日＝${_baMd(after.peakDate)}）\n\n工事を受ける前に、与信の増枠申請が必要です。管理課に連絡してください。\n\n［OK］＝このまま登録する\n［キャンセル］＝登録しない`);
+  } catch (e) { console.warn('[与信の確認]', e); return true; }
+}
+
 // 取引先カードの与信残表示
 function _yoshinCardHtml(t, ysMap) {
   const esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
@@ -21895,6 +22001,7 @@ function saveTorihikiEdit() {
 
     // 変更内容を確認してからバックアップを自動DL
     setTimeout(() => {
+      if (!_canBackup()) { showToast(`✅ 取引先を更新しました（物件${_affectedCount}件に反映）`); return; } // 【2026-12-28-01】
       const _doBackup = confirm(
         `✅ 取引先名を変更しました
 
@@ -22692,6 +22799,7 @@ function debugSeikyuUriageOrphan() {
 // 既に存在するキーがある場合は上書きせず、無いキーだけ復元する（誤って二重に
 // 復元しても安全なようにする）。
 function restoreSeikyuUriageFromBackupFile(fileInput) {
+  if (!_canBackup()) { showToast('⚠️ バックアップはきむらさんだけが使います', true); return; } // 【2026-12-28-01】
   const file = fileInput.files && fileInput.files[0];
   if (!file) return;
   const reader = new FileReader();
@@ -23369,6 +23477,7 @@ function fixOrphanData() {
 }
 
 function exportBackupJSON() {
+  if (!_canBackup()) { showToast('⚠️ バックアップはきむらさんだけが使います', true); return; } // 【2026-12-28-01】
   const data = getAllBackupData();
   const json = JSON.stringify(data, null, 2);
   const blob = new Blob([json], { type: 'application/json;charset=utf-8;' });
@@ -23387,6 +23496,7 @@ function exportBackupJSON() {
 
 // テキストで内容確認用ダウンロード
 function exportBackupTXT() {
+  if (!_canBackup()) { showToast('⚠️ バックアップはきむらさんだけが使います', true); return; } // 【2026-12-28-01】
   const now = new Date();
   const dateLabel = `${now.getFullYear()}年${now.getMonth()+1}月${now.getDate()}日 ${now.getHours()}:${String(now.getMinutes()).padStart(2,'0')}`;
   const koteiLabel = { jouryuu:'上棟', dodai:'土台', other:'その他', jinko:'人工応援' };
@@ -23433,6 +23543,7 @@ function exportBackupTXT() {
 // ファイル選択時のプレビュー（iOS Safari対応版）
 let _restoreData = null;
 function previewRestoreFile(input) {
+  if (!_canBackup()) { showToast('⚠️ バックアップはきむらさんだけが使います', true); return; } // 【2026-12-28-01】
   _restoreData = null;
   const preview = document.getElementById('restorePreview');
   const btn = document.getElementById('restoreBtn');
@@ -23491,6 +23602,7 @@ function previewRestoreFile(input) {
 
 // 復元実行
 function doRestore() {
+  if (!_canBackup()) { showToast('⚠️ バックアップはきむらさんだけが使います', true); return; } // 【2026-12-28-01】
   const errEl = document.getElementById('restoreError');
   if (errEl) { errEl.style.display = 'none'; errEl.innerHTML = ''; }
   if (!_restoreData) { showToast('⚠️ ファイルを選んでください', true); return; }
@@ -24625,6 +24737,7 @@ function openMitsumoriCopy(id) {
   (src.comments || []).forEach(c => { const n = renamed.get(c) || c; if (!cm.includes(n)) cm.push(n); });
   m.comments = cm;
   renderMitsumoriModal(m);
+  window._mtKeepTanka = true; // 【2026-12-28-02】取引先を変えても単価はコピー元のまま（TWWの見積りをコピーしてARK→TWWを作るとき用）
   document.getElementById('mitsumoriModal').style.display = 'flex';
   document.getElementById('mtModalTitle').textContent = (m.type === 'uke' ? '📝 請け見積り作成' : '📝 人工見積り作成') + '（コピー）';
   const bk = document.getElementById('mt_bukken');
@@ -24656,6 +24769,7 @@ function closeMitsumoriModal() {
 
 // --- モーダル内フォームレンダリング ---
 function renderMitsumoriModal(m) {
+  window._mtKeepTanka = false; // 【2026-12-28-02】コピーのときだけ openMitsumoriCopy で true にする
   window._mtModalOpenSeq = (window._mtModalOpenSeq || 0) + 1; // 【2026-12-18-06】保存の返事を待つ間に別の見積りを開いたか見分ける
   window._mtCurrentLines = []; // 前に開いた見積りの明細で矛盾チェックしないように（2026-11-26-05）
   const torihikiOptions = torihikiData.map(t => `<option value="${t.name}" ${t.name===m.torihiki?'selected':''}>${t.name}</option>`).join('');
@@ -25677,6 +25791,31 @@ function renderMtRekkaaList() {
   }).join('');
 }
 
+// 【2026-12-28-02】コピーした見積りで取引先を変えたときの案内（単価はコピー元のまま。押せばこの取引先の単価になる）
+function _mtShowKeepTankaNote(t, tanka, saved) {
+  document.getElementById('mt_keepTankaNote')?.remove();
+  if (!window._mtKeepTanka || !t) return;
+  const ukeEl = document.getElementById('mt_ukeTanka');
+  const el = ukeEl || document.getElementById('mt_jinkoTanka');
+  if (!el) return;
+  const nowM2 = document.getElementById('mt_areaUnit')?.value === 'm2';
+  const wantM2 = !!ukeEl && saved.areaUnit === 'm2';
+  const want = ukeEl ? ((wantM2 && saved.ukeTankaM2) ? saved.ukeTankaM2 : (tanka.ukeTanka || 6500)) : (tanka.jinkoTanka || 28000);
+  const now = parseFloat(el.value) || 0;
+  if (Number(want) === now && (!ukeEl || nowM2 === wantM2)) return;
+  const u = !ukeEl ? '' : (wantM2 ? '/㎡' : '/坪');
+  const d = document.createElement('div');
+  d.id = 'mt_keepTankaNote';
+  d.style.cssText = 'margin-top:4px;font-size:11px;line-height:1.5;color:var(--text-muted);';
+  d.innerHTML = `単価はコピー元のままです。この取引先のふだんの単価は ¥${Number(want).toLocaleString()}${u} <button type="button" class="btn btn-secondary btn-sm" style="font-size:11px;padding:2px 8px;" onclick="_mtUseTorihikiTanka()">この単価にする</button>`;
+  el.insertAdjacentElement('afterend', d);
+}
+function _mtUseTorihikiTanka() {
+  window._mtKeepTanka = false;
+  onMtTorihikiChange();
+  window._mtKeepTanka = true;
+}
+
 // --- 取引先変更時に単価を自動セット ---
 function onMtTorihikiChange() {
   // 【2026-12-18-02】新しい見積り：選んだ取引先が「振込手数料こちら負担」なら、手数料の文のチェックを外す
@@ -25695,6 +25834,9 @@ function onMtTorihikiChange() {
   // 【2026-12-04-01】前回その取引先で㎡にしていれば㎡にする（単価も㎡の単価）
   const unitEl = document.getElementById('mt_areaUnit');
   const saved = mitsumoriTanka[t] || {};
+  // 【2026-12-28-02】コピーした見積りは、取引先を変えても単価・面積の単位を変えない。この取引先のふだんの単価と違うときは下に出す
+  _mtShowKeepTankaNote(t, tanka, saved);
+  if (window._mtKeepTanka) { calcMtTotal(); return; }
   if (unitEl) {
     const wantM2 = saved.areaUnit === 'm2';
     if ((unitEl.value === 'm2') !== wantM2) {
